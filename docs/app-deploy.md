@@ -60,7 +60,14 @@ Which issuer to name in the annotation:
 | Issuer | Use it when | Needs |
 |---|---|---|
 | `letsencrypt` (`letsencrypt-staging` while testing) | the hostname's DNS zone is covered by the cluster's Cloudflare token (for example `*.k8s.biatec.io`) | nothing else; works before the hostname points at the cluster |
-| `letsencrypt-http` (`letsencrypt-http-staging` while testing) | any other hostname | the hostname already points at the load balancer and the namespace is in `network_web`. No wildcards |
+| `letsencrypt-http` (`letsencrypt-http-staging` while testing) | any other hostname | the hostname already points at the load balancer, the namespace is in `network_web`, and the Ingress of that host carries the annotation `ingress.cilium.io/force-https: disabled`. No wildcards |
+
+The extra annotation for `letsencrypt-http`: the ingress redirects port 80 to HTTPS for every
+host that has a certificate, including the file Let's Encrypt fetches over plain HTTP, so
+without it the first verification and every renewal fail (the challenge answers 301). The
+annotation on cert-manager's own temporary Ingress is not enough: the redirect is decided per
+host. The price is that such a host is also served over plain HTTP instead of being redirected.
+Prefer `letsencrypt` whenever the zone allows it.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
