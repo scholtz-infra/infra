@@ -51,9 +51,16 @@ jobs:
 
 Ask for your namespace to be added to `network_web` in `platform/network.yml` of the infra
 repository, point the hostname at the load balancer in Cloudflare (`A 167.235.110.199`,
-`AAAA 2a01:4f8:1c1f:690b::1`), then add an Ingress. Only HTTPS on port 443 is served; there is
-no port 80. The
+`AAAA 2a01:4f8:1c1f:690b::1`), then add an Ingress. Only HTTPS on port 443 is served; port 80
+redirects to HTTPS. The
 certificate is requested from Let's Encrypt automatically and renewed before it expires.
+
+Which issuer to name in the annotation:
+
+| Issuer | Use it when | Needs |
+|---|---|---|
+| `letsencrypt` (`letsencrypt-staging` while testing) | the hostname's DNS zone is covered by the cluster's Cloudflare token (for example `*.k8s.biatec.io`) | nothing else; works before the hostname points at the cluster |
+| `letsencrypt-http` (`letsencrypt-http-staging` while testing) | any other hostname | the hostname already points at the load balancer and the namespace is in `network_web`. No wildcards |
 
 ```yaml
 apiVersion: networking.k8s.io/v1

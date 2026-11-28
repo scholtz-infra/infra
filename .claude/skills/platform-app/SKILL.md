@@ -49,7 +49,9 @@ HTTP 403 from the ingress = namespace not in `network_web`; connection reset or 
 hostname = load balancer service (PROXY protocol must match `ingress_proxy_protocol`, destination `ingress_https_port`, target
 health) or the firewall source in `firewall_ingress_sources`; certificate stays not Ready =
 `kubectl describe challenge` in the app namespace, usually the Cloudflare token does not cover
-the zone or `CLOUDFLARE_API_TOKEN` is missing.
+the zone or `CLOUDFLARE_API_TOKEN` is missing. For a hostname in a zone the token cannot edit use
+the issuer `letsencrypt-http` instead (HTTP-01): the hostname must already point at the load
+balancer, and the load balancer needs its port 80 service (`docs/setup.md`).
 
 ## Grant an application repository access
 

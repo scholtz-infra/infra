@@ -59,7 +59,11 @@ account as the dedicated servers, and in an `eu-central` location):
   when the cluster grows.
 - **Service "web"**: protocol **TCP**, listen port **443**, destination port **53443** (443
   also works: the servers redirect it to 53443 for connections from the load balancer),
-  **Proxy protocol: on**, health check TCP on the destination port. No service on port 80.
+  **Proxy protocol: on**, health check TCP on the destination port.
+- **Service "http"**: protocol **TCP**, listen port **80**, destination port **53080** (80 also
+  works: redirected like 443), **Proxy protocol: the same setting as the "web" service**, health
+  check TCP on the destination port. It only redirects visitors to HTTPS and lets Let's Encrypt
+  verify hostnames over HTTP (issuer `letsencrypt-http`).
   Keep the protocol TCP, not HTTP or HTTPS: certificates live in the cluster. Proxy protocol
   is what gives applications the real client address (header `X-Forwarded-For`); it must
   always match `ingress_proxy_protocol` in the inventory, so tell the agent before changing it.

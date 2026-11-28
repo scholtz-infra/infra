@@ -30,15 +30,16 @@ envoy:
 # Ingress controller built into Cilium (IngressClass "cilium", the cluster default).
 # Envoy listens on a high port of every node; the Hetzner load balancer forwards its port 443
 # there and the host firewall admits only the load balancer. One shared listener serves all
-# Ingress resources. The plain HTTP listener cannot be switched off but is not reachable from
-# outside the nodes.
+# Ingress resources. The plain HTTP listener gets port 80 of the load balancer the same way: it
+# answers Let's Encrypt HTTP-01 challenges and, because of enforceHttps, redirects every host
+# that has a certificate to HTTPS.
 ingressController:
   enabled: true
   default: true
   loadbalancerMode: shared
   enforceHttps: true
   # With this on, the listener ONLY accepts connections that start with a PROXY protocol header:
-  # "Proxy protocol" must be enabled on the load balancer service.
+  # "Proxy protocol" must be enabled on both load balancer services (443 and 80).
   enableProxyProtocol: {{ ingress_proxy_protocol | bool | lower }}
   hostNetwork:
     enabled: true
