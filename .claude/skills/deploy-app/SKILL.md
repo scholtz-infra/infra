@@ -22,8 +22,8 @@ pull requests and issues.
    (`docs/vault.md`, "Writing secrets from a workflow"). Never echo a value, never put one in a
    command line; pipe files into `gh secret set VAULT_IMPORT` and delete the file and the
    repository secret afterwards.
-4. Ingress: `ingressClassName: cilium`, annotation `cert-manager.io/cluster-issuer: letsencrypt`,
-   only HTTPS. The hostname must point at the load balancer (the owner does that in Cloudflare)
+4. Ingress: `ingressClassName: cilium`, annotation `cert-manager.io/cluster-issuer: letsencrypt`
+   (or `letsencrypt-http`, see the issuer table in `docs/app-deploy.md`), always a `tls` section. The hostname must point at the load balancer (the owner does that in Cloudflare)
    and its zone must be covered by the Cloudflare token.
 5. Commit and push `~/config` (it has no pull-request rule and no workflows), run `apps`
    (`run-workflow`), then verify.
@@ -44,7 +44,8 @@ Never print a Secret's data.
 | Event mentions "sealed" or connection refused | Vault is sealed: run `maintenance` |
 | Pod stuck in ContainerCreating, "secret not found" | the VaultStaticSecret above has not synced |
 | Website answers 403 | namespace lacks `web: true` |
-| Certificate not Ready | DNS zone not covered by the Cloudflare token (`kubectl describe challenge`) |
+| Certificate not Ready, issuer `letsencrypt` | DNS zone not covered by the Cloudflare token (`kubectl describe challenge`): use `letsencrypt-http` |
+| Certificate not Ready, issuer `letsencrypt-http` | hostname does not point at the load balancer; its port 80 service is missing or has another Proxy protocol setting than 443 (connection closes without an answer); or the host's Ingress lacks `ingress.cilium.io/force-https: disabled` (challenge path answers 301). Test on the node: `curl --haproxy-protocol -H "Host: <host>" http://127.0.0.1:<ingress_http_port>/.well-known/acme-challenge/<token>` |
 
 ## Moving a workload from another cluster
 
