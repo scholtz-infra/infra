@@ -81,6 +81,8 @@ jobs:
           VAULT_UNSEAL_KEY: ${{ secrets.VAULT_UNSEAL_KEY }}
           VAULT_ROOT_TOKEN: ${{ secrets.VAULT_ROOT_TOKEN }}
           VAULT_ADMIN_PASSWORD: ${{ secrets.VAULT_ADMIN_PASSWORD }}
+          # "yes" once the owner has a copy of the unseal key outside GitHub (docs/vault.md).
+          VAULT_KEY_SAVED: ${{ vars.VAULT_KEY_SAVED }}
           VAULT_IMPORT: ${{ secrets.VAULT_IMPORT }}
         run: |
           args=()

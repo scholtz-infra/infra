@@ -1,0 +1,7 @@
+# Where the Vault snapshots are kept on the server, and how many (docs/vault.md, "Backup").
+vault_snapshot_dir: /var/backups/vault
+# When set, snapshots are only written while this path is a mounted filesystem: a missing data
+# volume must not silently fill the system disk.
+vault_snapshot_mount: ""
+# Every 6 hours: 60 snapshots are 15 days.
+vault_snapshot_keep: 60

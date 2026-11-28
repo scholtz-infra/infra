@@ -6,7 +6,9 @@
 #   2. unseal
 #   3. configure: secret engine kv, login for service accounts, policies, the owner's login
 #   4. tell the Vault Secrets Operator where Vault is
-#   5. remove /root/vault-init.json once the repository secrets hold the same values
+#   5. take the first snapshot when the snapshot script is installed and none exists yet
+#   6. remove /root/vault-init.json once the repository secrets hold the same values and the
+#      owner has confirmed having a copy of the unseal key (repository variable VAULT_KEY_SAVED)
 #
 # Nothing here may print a key, token or password: every task that handles one has no_log.
 - name: Read the Vault status
@@ -52,6 +54,7 @@
     vault_secret_unseal_key: "{{ lookup('ansible.builtin.env', 'VAULT_UNSEAL_KEY') | trim }}"
     vault_secret_root_token: "{{ lookup('ansible.builtin.env', 'VAULT_ROOT_TOKEN') | trim }}"
     vault_admin_password: "{{ lookup('ansible.builtin.env', 'VAULT_ADMIN_PASSWORD') | trim }}"
+    vault_key_saved: "{{ lookup('ansible.builtin.env', 'VAULT_KEY_SAVED') | trim | lower == 'yes' }}"
   no_log: true
 
 - name: Pick the root token
@@ -128,6 +131,18 @@
         vault write auth/kubernetes/role/namespace
         bound_service_account_names=vault-secrets "bound_service_account_namespaces=*"
         audience=vault token_policies=namespace-read token_ttl=1h token_max_ttl=24h
+    # The snapshot script on the control-plane nodes (roles/vaultbackup) logs in as the service
+    # account "vault-backup" and may read a snapshot, nothing else.
+    - command: vault policy write backup -
+      input: |
+        path "sys/storage/raft/snapshot" {
+          capabilities = ["read"]
+        }
+    - command: >-
+        vault write auth/kubernetes/role/backup
+        bound_service_account_names=vault-backup bound_service_account_namespaces=vault
+        audience=vault token_policies=backup
+        token_ttl=15m token_max_ttl=15m
   changed_when: true
   no_log: true
 
@@ -165,7 +180,28 @@
   register: vault_connection
   changed_when: "'created' in vault_connection.stdout or 'configured' in vault_connection.stdout"
 
-# The file has done its job as soon as the repository secrets hold what is in it.
+- name: Create the service account of the snapshot script
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: |
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: vault-backup
+        namespace: vault
+  register: vault_backup_account
+  changed_when: "'created' in vault_backup_account.stdout or 'configured' in vault_backup_account.stdout"
+
+# Later snapshots are taken by the timer (roles/vaultbackup). Taking the first one here proves
+# that the whole chain works and gives the health check something to look at.
+- name: Take the first Vault snapshot
+  ansible.builtin.shell: test ! -x /usr/local/sbin/vault-snapshot || /usr/local/sbin/vault-snapshot
+  args:
+    creates: /var/lib/vault-snapshot/last-success
+
+# The file is the only readable copy of the unseal key: a repository secret cannot be read back.
+# It is removed only when the secrets hold what is in it AND the owner has confirmed, with the
+# repository variable VAULT_KEY_SAVED=yes, that a copy of the key exists outside GitHub.
 - name: Remove the init file once the repository secrets hold its content
   ansible.builtin.file:
     path: /root/vault-init.json
@@ -176,9 +212,10 @@
     - vault_secret_root_token | length > 0
     - vault_secret_unseal_key == vault_init.unseal_keys_b64[0]
     - vault_secret_root_token == vault_init.root_token
+    - vault_key_saved | bool
   no_log: true
 
-- name: Report whether the init file is still on the server
+- name: Report that the repository secrets are still missing
   ansible.builtin.debug:
     msg: >-
       /root/vault-init.json still holds the unseal key and root token because the repository
@@ -189,3 +226,15 @@
     - >-
       vault_secret_unseal_key != vault_init.unseal_keys_b64[0]
       or vault_secret_root_token != vault_init.root_token
+
+- name: Report that the owner has not confirmed a copy of the unseal key
+  ansible.builtin.debug:
+    msg: >-
+      /root/vault-init.json stays on the server: the repository secrets are correct, but the
+      repository variable VAULT_KEY_SAVED is not "yes". The owner keeps a copy of the unseal key
+      outside GitHub first (docs/vault.md, "First install").
+  when:
+    - vault_init_file.stat.exists
+    - vault_secret_unseal_key == vault_init.unseal_keys_b64[0]
+    - vault_secret_root_token == vault_init.root_token
+    - not (vault_key_saved | bool)

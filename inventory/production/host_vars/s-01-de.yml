@@ -26,3 +26,8 @@ storage_partitions:
   - disk: /dev/disk/by-id/nvme-eui.36344830525070230025384500000001 # nvme1n1
     label: nvme2
     mount: /mnt/nvme2
+
+# Vault snapshots go to the hard-disk mirror, away from the NVMe drives that hold Vault's own
+# data (docs/vault.md, "Backup").
+vault_snapshot_dir: /mnt/14TB/vault-backup
+vault_snapshot_mount: /mnt/14TB

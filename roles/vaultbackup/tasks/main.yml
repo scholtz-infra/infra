@@ -1,0 +1,44 @@
+# Local snapshots of Vault, taken on the control-plane nodes (docs/vault.md, "Backup").
+# The Vault side (service account, policy, role "backup") is created by
+# playbooks/tasks/vault-configure.yml, which also takes the first snapshot.
+- name: Install the Vault snapshot script
+  ansible.builtin.template:
+    src: vault-snapshot.j2
+    dest: /usr/local/sbin/vault-snapshot
+    mode: "0750"
+
+- name: Install the snapshot service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/vault-snapshot.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Save a local Vault snapshot
+      ConditionPathExists=/etc/kubernetes/admin.conf
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/vault-snapshot
+
+- name: Install the snapshot timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/vault-snapshot.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Local Vault snapshot every 6 hours
+
+      [Timer]
+      OnCalendar=*-*-* 00/6:45:00
+      RandomizedDelaySec=10m
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable the snapshot timer
+  ansible.builtin.systemd_service:
+    name: vault-snapshot.timer
+    enabled: true
+    state: started
+    daemon_reload: true
