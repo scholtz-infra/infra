@@ -57,10 +57,14 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   configured by the owner in the Hetzner console) forwards TCP 443 (PROXY protocol on or off, matching `ingress_proxy_protocol`) to
   `ingress_https_port` on every node, or to 443, which the host firewall redirects there for
   the load balancer only (and the API port without PROXY protocol to the API servers), where Cilium's built-in ingress controller (IngressClass `cilium`, classic Ingress
-  API) terminates TLS. Port 80 is not served anywhere. DNS records
+  API) terminates TLS. Port 80 of the load balancer goes the same way to `ingress_http_port`
+  and only redirects to HTTPS and answers Let's Encrypt HTTP-01 challenges: nothing is served
+  over plain HTTP, so every Ingress needs a `tls` section. DNS records
   point at the load balancer and are managed by the owner in Cloudflare. cert-manager issues Let's Encrypt
   certificates with the Cloudflare DNS-01 challenge (ClusterIssuers `letsencrypt` and
-  `letsencrypt-staging`). A namespace only receives web traffic if it is in `network_web`.
+  `letsencrypt-staging`; the default, for zones the Cloudflare token covers) or with the HTTP-01
+  challenge (`letsencrypt-http` and `letsencrypt-http-staging`; for any other hostname that
+  already points at the load balancer). A namespace only receives web traffic if it is in `network_web`.
 - **Storage**: `longhorn` (default StorageClass, replicated across nodes once there are several)
   and `local-path` (node-local disk, fastest, pod is pinned to its node).
 - **Server access**: Ansible logs in as the unprivileged user `infra` (key only, no password)
