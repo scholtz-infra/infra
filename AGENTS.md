@@ -13,6 +13,7 @@ infrastructure; the owner oversees it through pull requests, workflow approvals 
 | Kubernetes (vanilla, kubeadm, stacked etcd) | Ansible | `roles/containerd`, `roles/apilb`, `roles/kubernetes`, `playbooks/site.yml` |
 | In-cluster platform (Cilium incl. ingress, cert-manager, Longhorn, local-path, Headlamp dashboard, monitoring with Prometheus, Alertmanager and Grafana, Vault, later Redis etc.) | Helm, driven by Ansible | `platform/releases.yml`, `platform/values/`, `playbooks/platform.yml` |
 | Application secrets (HashiCorp Vault, synced into Kubernetes Secrets) | Helm; initialised, unsealed and configured by Ansible | `playbooks/tasks/vault-*.yml`, `playbooks/vault-import.yml`, `docs/vault.md` |
+| Vault snapshots (local, every 6 hours, encrypted by Vault) | systemd timer on the control-plane nodes | `roles/vaultbackup`, `docs/vault.md` |
 | Access for application repositories | GitHub OIDC + RBAC | `platform/tenants.yml`, `docs/app-deploy.md` |
 | Applications without a pipeline of their own | Manifests in the private `config` repository, applied by Ansible | `playbooks/apps.yml`, `docs/apps.md` |
 | Network access between namespaces | Cilium / Kubernetes network policies, deny-first | `platform/network.yml` |
@@ -115,7 +116,7 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    `serial: 1`. Never run a disruptive action while the health check reports a degraded cluster,
    unless that action is the fix.
 6. **Ask before destructive or irreversible actions**: removing a node, `kubeadm reset`, deleting
-   volumes or namespaces, anything touching etcd data, wiping a disk.
+   volumes or namespaces, anything touching etcd data, restoring a Vault snapshot, wiping a disk.
 7. **Latest versions, deliberately.** Keep Ubuntu packages, Kubernetes and platform charts
    current, but Kubernetes moves one minor version at a time, and a version bump is only done
    when the health check is green.
@@ -177,9 +178,11 @@ Playbooks:
 
 Not built yet, in rough priority order. Tell the owner when one of them becomes relevant.
 
-1. **etcd, Vault and volume backups off the server** (Hetzner Storage Box or S3). etcd snapshots exist
-   only on the control-plane nodes themselves (`/var/backups/etcd`); losing the only server
-   loses the cluster state and every secret stored in Vault.
+1. **etcd, Vault and volume backups off the server** (Hetzner Storage Box or S3). etcd snapshots
+   (`/var/backups/etcd`) and Vault snapshots (`vault_snapshot_dir`) exist only on the
+   control-plane nodes themselves; losing the only server loses the cluster state and every
+   secret stored in Vault. The owner chose local Vault snapshots only for now (2026-11-28).
+   A Vault restore has not been rehearsed.
 2. Alert delivery: Prometheus, Alertmanager and Grafana run (`docs/monitoring.md`), but
    Alertmanager sends notifications nowhere until the owner names a destination. etcd,
    scheduler and controller manager are not scraped.

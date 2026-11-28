@@ -117,7 +117,9 @@ pZ0ExampleExampleExampleExampleExampleExampl=
 hvs.ExampleExampleExampleExample
 ```
 
-Keep a copy of the unseal key outside GitHub: without it the data in Vault cannot be read again.
+Keep a copy of the unseal key outside GitHub: without it neither Vault nor its backups can be
+read again. The owner confirms that copy with the repository **variable** `VAULT_KEY_SAVED`
+(`gh variable set VAULT_KEY_SAVED --body yes`); only then is the key removed from the server.
 
 ## VAULT_ADMIN_PASSWORD
 

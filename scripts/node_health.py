@@ -19,6 +19,9 @@ ETCD_SIZE_WARN_PERCENT = 70
 ETCD_SNAPSHOT_MAX_AGE_HOURS = 24
 ETCDCTL = "/usr/local/sbin/etcdctl"
 ETCD_SNAPSHOT_DIR = "/var/backups/etcd"
+VAULT_SNAPSHOT_SCRIPT = "/usr/local/sbin/vault-snapshot"
+VAULT_SNAPSHOT_MARKER = "/var/lib/vault-snapshot/last-success"
+VAULT_SNAPSHOT_MAX_AGE_HOURS = 13  # taken every 6 hours: two missed runs
 NVME_WEAR_WARN_PERCENT = 90
 # ATA attributes where any non-zero raw value means the disk is on its way out.
 ATA_FAILURE_ATTRIBUTES = {
@@ -194,6 +197,24 @@ def collect_etcd():
     )
 
 
+def evaluate_vault_snapshot(age_hours):
+    if age_hours is None:
+        return ["no local Vault snapshot has been taken yet"]
+    if age_hours > VAULT_SNAPSHOT_MAX_AGE_HOURS:
+        return [f"newest local Vault snapshot is {int(age_hours)} hours old"]
+    return []
+
+
+def collect_vault_snapshot():
+    """Only on nodes that take Vault snapshots (roles/vaultbackup); None elsewhere."""
+    if not os.path.exists(VAULT_SNAPSHOT_SCRIPT):
+        return None
+    age = None
+    if os.path.exists(VAULT_SNAPSHOT_MARKER):
+        age = round((time.time() - os.path.getmtime(VAULT_SNAPSHOT_MARKER)) / 3600, 1)
+    return {"age_hours": age, "problems": evaluate_vault_snapshot(age)}
+
+
 def collect_filesystems():
     result = []
     seen = set()
@@ -246,6 +267,10 @@ def main():
     if etcd:
         problems += etcd["problems"]
 
+    vault_snapshot = collect_vault_snapshot()
+    if vault_snapshot:
+        problems += vault_snapshot["problems"]
+
     _, simulated = run(["apt-get", "-s", "-o", "Debug::NoLocking=true", "dist-upgrade"], timeout=120)
     with open("/proc/uptime", encoding="utf-8") as uptime:
         uptime_days = int(float(uptime.read().split()[0]) // 86400)
@@ -266,6 +291,7 @@ def main():
         "mdraid": mdraid,
         "filesystems": filesystems,
         "etcd": etcd,
+        "vault_snapshot": vault_snapshot,
         "certificates_min_days_left": min((c["days_left"] for c in certificates), default=None),
         "problems": problems,
     }))

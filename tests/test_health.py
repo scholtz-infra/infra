@@ -117,6 +117,17 @@ class ClusterTest(unittest.TestCase):
         self.assertEqual(len(problems), 2)
 
 
+class VaultSnapshotTest(unittest.TestCase):
+    def test_fresh(self):
+        self.assertEqual(node_health.evaluate_vault_snapshot(5.5), [])
+
+    def test_stale(self):
+        self.assertIn("20 hours old", node_health.evaluate_vault_snapshot(20.2)[0])
+
+    def test_none(self):
+        self.assertEqual(len(node_health.evaluate_vault_snapshot(None)), 1)
+
+
 class VaultTest(unittest.TestCase):
     PODS = "vault vault-0 Running true\nkube-system coredns-1 Running true\n"
 

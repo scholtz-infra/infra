@@ -1,0 +1,59 @@
+#!/bin/bash
+# Managed by Ansible (roles/vaultbackup). See docs/vault.md, "Backup".
+#
+# Saves a snapshot of Vault to {{ vault_snapshot_dir }} and keeps the newest
+# $VAULT_SNAPSHOT_KEEP. A snapshot is encrypted by Vault: it can only be read by a Vault that is
+# unsealed with the unseal key of this one, and that key is not on this server.
+#
+# No Vault token is stored anywhere: the script asks Kubernetes for a 10 minute token of the
+# service account "vault-backup", exchanges it at Vault for a token that may do nothing but
+# read a snapshot, and revokes that when it is done.
+#
+# These are LOCAL copies: they protect against a broken Vault, a bad change or the loss of the
+# system disks, not against losing the server.
+set -euo pipefail
+export KUBECONFIG=/etc/kubernetes/admin.conf
+dir={{ vault_snapshot_dir }}
+mount={{ vault_snapshot_mount }}
+keep=${VAULT_SNAPSHOT_KEEP:-{{ vault_snapshot_keep }}}
+marker=/var/lib/vault-snapshot/last-success
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+
+if ! kubectl -n vault get statefulset vault > /dev/null 2>&1; then
+  echo "Vault is not installed in this cluster (or the API does not answer): nothing saved"
+  exit 0
+fi
+if [ -n "$mount" ] && ! mountpoint -q "$mount"; then
+  echo "$mount is not mounted: refusing to write the snapshot to the system disk" >&2
+  exit 1
+fi
+install -d -m 700 "$dir" "$(dirname "$marker")"
+tmp="$dir/.snapshot-in-progress"
+rm -f "$tmp"
+
+address="http://$(kubectl -n vault get service vault-active -o jsonpath='{.spec.clusterIP}'):8200"
+
+# Secrets travel on standard input, never as arguments (those are visible in the process list).
+jwt=$(kubectl -n vault create token vault-backup --audience=vault --duration=10m)
+token=$(printf '{"role":"backup","jwt":"%s"}' "$jwt" \
+  | curl -sS --fail --max-time 30 -X POST --data @- "$address/v1/auth/kubernetes/login" \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["auth"]["client_token"])')
+vault_curl() {
+  printf 'header = "X-Vault-Token: %s"\n' "$token" | curl -sS --fail --config - "$@"
+}
+trap 'vault_curl --max-time 30 -X POST -o /dev/null "$address/v1/auth/token/revoke-self" || true; rm -f "$tmp"' EXIT
+
+( umask 077; vault_curl --max-time 900 -o "$tmp" "$address/v1/sys/storage/raft/snapshot" )
+
+# A snapshot is a gzipped tar archive that contains state.bin; anything else is not a snapshot.
+if [ "$(tar -tzf "$tmp" | grep -cx 'state.bin')" != "1" ]; then
+  echo "Vault did not return a valid snapshot" >&2
+  exit 1
+fi
+mv "$tmp" "$dir/vault-$stamp.snap"
+chmod 600 "$dir/vault-$stamp.snap"
+
+# shellcheck disable=SC2012
+ls -1t "$dir"/vault-*.snap | tail -n +$((keep + 1)) | xargs -r rm -f
+touch "$marker"
+echo "saved $dir/vault-$stamp.snap"

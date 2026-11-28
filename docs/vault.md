@@ -127,12 +127,64 @@ workflow cannot store repository secrets.
    ```
 
 3. The owner chooses a password for the web UI: `gh secret set VAULT_ADMIN_PASSWORD`.
-4. Run `platform` again. It compares the repository secrets with the file, deletes the file when
-   they are equal, and creates the user `admin`.
+4. The owner copies the unseal key from the file into a password manager (as root on the
+   server: `python3 -c 'import json; print(json.load(open("/root/vault-init.json"))["unseal_keys_b64"][0])'`)
+   and confirms it: `gh variable set VAULT_KEY_SAVED --body yes`.
+5. Run `platform` again. It creates the user `admin` and, when the repository secrets equal the
+   file and `VAULT_KEY_SAVED` is `yes`, deletes the file.
 
-**Keep a copy of the unseal key outside GitHub** (password manager). A repository secret cannot
-be read back: if it is ever overwritten or the repository is lost, the data in Vault is gone for
-good without that key.
+**The copy of the unseal key outside GitHub is not optional.** A repository secret cannot be
+read back: if it is ever overwritten or the repository is lost, neither the running Vault nor
+any backup of it can be opened again without that key.
+
+## Backup
+
+Every control-plane server saves a snapshot of Vault every 6 hours (systemd timer
+`vault-snapshot.timer`, script `/usr/local/sbin/vault-snapshot`) and keeps the newest 60, about
+15 days. On `s-01-de` they are in `/mnt/14TB/vault-backup`, on the hard-disk mirror, away from
+the NVMe drives that hold Vault's own data. The script refuses to write when that volume is not
+mounted.
+
+Why this is safe to keep on a disk:
+
+- **A snapshot is encrypted by Vault.** It contains what Vault has on its own disk: ciphertext.
+  It can only be opened by a Vault that is unsealed with the unseal key of this one, and that
+  key is not on the server (once `/root/vault-init.json` is gone).
+- **No token is stored for it.** The script asks Kubernetes for a 10 minute token of the service
+  account `vault-backup`, exchanges it at Vault for a 15 minute token whose policy `backup`
+  allows reading a snapshot and nothing else, and revokes it when done.
+- Directory and files are readable by root only.
+
+The daily health check reports when the newest snapshot is older than 13 hours.
+
+**What it protects against:** a broken or wrongly upgraded Vault, a deleted or overwritten
+secret (also recoverable from the version history in the UI), a lost Longhorn volume, the loss
+of both NVMe drives. **What it does not:** the loss of the whole server. An off-server target is
+on the roadmap in `AGENTS.md`; because snapshots are already encrypted, they can be copied there
+as they are.
+
+To take a snapshot right now, as root on the server: `systemctl start vault-snapshot.service`
+(result in `journalctl -u vault-snapshot`).
+
+### Restore
+
+Restoring replaces **everything** in Vault with the state of the snapshot. Ask the owner first
+(rule 6 in `AGENTS.md`).
+
+Into the running Vault (to undo a bad change), as root on the control-plane server, with a root
+token (the owner has to supply it; it is not on the server):
+
+```bash
+kubectl -n vault cp /mnt/14TB/vault-backup/vault-<time>.snap vault-0:/tmp/restore.snap
+kubectl -n vault exec -it vault-0 -- sh -c 'vault login && vault operator raft snapshot restore /tmp/restore.snap; rm /tmp/restore.snap'
+```
+
+Into a new, empty Vault (after losing the volume): let `platform` install and initialise it,
+then restore with `-force` using the *new* root token. After the restore Vault holds the old
+data again and is sealed with the **old** unseal key: put the old `VAULT_UNSEAL_KEY` and
+`VAULT_ROOT_TOKEN` back, delete the new `/root/vault-init.json`, run `platform`.
+
+A restore has not been rehearsed yet on this cluster.
 
 ## How it is set up
 
@@ -142,6 +194,7 @@ good without that key.
 | Initialise, unseal, configure | `playbooks/tasks/vault-configure.yml`, `playbooks/tasks/vault-unseal.yml` |
 | Policy that ties a namespace to its path | `playbooks/templates/vault-policy-namespace.hcl.j2` |
 | Import from a workflow | `playbooks/vault-import.yml` |
+| Local snapshots | `roles/vaultbackup`; `vault_snapshot_dir` in `inventory/production/host_vars/` |
 | Public name | `vault_fqdn` in `inventory/production/group_vars/all.yml` |
 | Network | `platform/network.yml`: the operator may reach Vault on 8200; `vault` is in `network_web` |
 | Storage | Raft, one replica, 10 GiB Longhorn volume `data-vault-0` |
@@ -149,7 +202,8 @@ good without that key.
 
 What the configuration creates inside Vault: secret engine `kv`; login methods `kubernetes`
 (role `namespace`: service account `vault-secrets` of any namespace, token audience `vault`,
-policy `namespace-read`) and `userpass` (user `admin`, policy `admin`: everything).
+policy `namespace-read`; role `backup`: service account `vault-backup` of namespace `vault`,
+policy `backup`) and `userpass` (user `admin`, policy `admin`: everything).
 
 ## Limits and risks to know
 
@@ -160,8 +214,8 @@ policy `namespace-read`) and `userpass` (user `admin`, policy `admin`: everythin
 - **The root token** stays in use by the playbooks (`VAULT_ROOT_TOKEN`). It can do everything in
   Vault, like the SSH key can on the servers.
 - **The login page is on the internet.** The `admin` password must be long and random.
-- **No backup off the server yet.** Vault's data is on the same server as everything else
-  (roadmap in `AGENTS.md`).
+- **No backup off the server yet.** The snapshots are on the same server as Vault ("Backup"
+  above; roadmap in `AGENTS.md`).
 - **Upgrades**: the chart does not restart Vault by itself (`OnDelete`). After a chart upgrade
   the pod keeps running the old version until it is restarted, which needs an unseal afterwards.
 - **More replicas** (when the cluster has three servers) need `retry_join` in the Raft
