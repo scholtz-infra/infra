@@ -45,4 +45,10 @@ spec:
       - http01:
           ingress:
             ingressClassName: cilium
+            # The ingress redirects every host that has a certificate to HTTPS. The challenge
+            # must be answered over plain HTTP, so the temporary Ingress opts out.
+            ingressTemplate:
+              metadata:
+                annotations:
+                  ingress.cilium.io/force-https: disabled
 {% endfor %}
