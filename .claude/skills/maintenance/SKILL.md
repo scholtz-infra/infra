@@ -34,12 +34,13 @@ approve it yourself.
 1. `cluster-health`: start from a green health check; resolve or explain every open
    `health-alert` first.
 2. Scheduled runs: `gh run list --workflow ansible.yml --limit 10`. Read the result of every
-   run since the last routine, fix failures, and run the health check again.
+   run since the last routine, fix failures within what was agreed (AGENTS.md rule 4), and run the health check again.
    On a single-node cluster say beforehand that a reboot or a certificate renewal makes the API
    and the applications unavailable for a few minutes.
 3. Versions: list open Renovate PRs (`gh pr list --author app/renovate`). Per PR read the
-   release notes, then merge and roll out in this order, one at a time with a health check in
-   between: Cilium, cert-manager, Longhorn (`platform`), then Kubernetes (`k8s-upgrade` skill).
+   release notes and report them to the owner. Only the updates the owner agrees to are
+   reviewed and merged (AGENTS.md rule 1) and rolled out, in this order, one at a time with
+   a health check in between: Cilium, cert-manager, Longhorn (`platform`), then Kubernetes (`k8s-upgrade` skill).
    Compare `kubernetes_version` with `https://dl.k8s.io/release/stable.txt`; a minor release is
    supported for about a year, do not fall more than one minor behind.
 4. Capacity, from the health artifact: filesystems over 70%, etcd database growth month over

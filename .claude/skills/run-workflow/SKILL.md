@@ -23,7 +23,8 @@ It runs from `main`, so the change must be merged first.
 4. Supervise: `gh run watch <id> --exit-status` (run it in the background for long playbooks).
 5. On failure: `gh run view <id> --log-failed`; the full log is the `ansible-log` artifact
    (`gh run download <id> -n ansible-log`). Find the first failed task, explain the cause, and fix
-   it with a PR. Playbooks are idempotent, re-running after a fix is safe.
+   it with a PR (review and merge as in AGENTS.md rule 1) when the fix stays inside what was
+   agreed (rule 4); otherwise report it and leave the next step to the owner. Playbooks are idempotent, re-running after a fix is safe.
 6. After a successful change run `health.yml` and read its summary
    (`gh run view <id> --log` or the run page) to confirm the cluster is healthy.
 7. Report: what ran, run URL, changed/failed counts from the play recap, health result, and

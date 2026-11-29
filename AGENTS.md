@@ -2,7 +2,8 @@
 
 Instructions for AI agents (and humans) operating this repository. This repo is the single source
 of truth for a Kubernetes cluster on Hetzner dedicated servers. The agent manages the
-infrastructure; the owner oversees it through pull requests, workflow approvals and run history.
+infrastructure; the owner agrees to changes in the conversation and oversees them through the
+merged pull requests (with the review findings left open, in their comments) and the run history.
 
 ## What is managed here
 
@@ -102,8 +103,48 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    is the exception: it has no workflows and no checks, changes are committed to its `main`
    directly; they reach the cluster only through an `apps` run.) One topic per PR, and the PR
    description says what will change on the servers and which workflow has to run after merge.
-   The agent merges its own pull request when `Lint` is green and the change follows what was
-   agreed with the owner in the conversation (rule 4).
+   **Review before merge.** Each `/code-review high <PR>` run is one round. Note the head
+   commit before it (`gh pr view <PR> --json headRefOid`); the round applies to that commit
+   only. Fix every `important` finding, or show that it is wrong and say why in a comment on
+   the pull request. A rebutted finding stays closed when a later round repeats it with
+   nothing new; when a later round repeats it with a new argument or failure case, or the
+   agent is not sure, the owner decides. A real `important` bug is never left open without
+   the owner's answer. Smaller findings are
+   fixed in the same pull request when they belong to its topic and the fix is small,
+   otherwise they go to a pull request or issue of their own or are named in the comment with
+   the reason. A new round is needed after every push that fixes an `important` finding; a
+   comment alone needs none. The pull request is ready when the last round left no
+   `important` finding open. Commits after that round may only fix the smaller findings it
+   named, without changing behaviour beyond them; they need a green `Lint`, and anything more
+   needs another round. Merge with `gh pr merge <PR> --merge --match-head-commit <sha>` (the
+   head the last round read, or the head after those small fixes). After the third round
+   that leaves an `important` finding open, stop and ask the owner. Comments in this public
+   repository contain nothing about the owner's applications, no server address, port or
+   secret; in a private repository the usual care applies. When a fix changes what happens
+   on the servers, update the description.
+
+   **Merge and run.** The agent merges when `Lint` is green and the change follows what was
+   agreed with the owner in the conversation (rule 4), and runs the workflow the change needs
+   right after the merge. Before merging a change that needs a disruptive run or is a version
+   bump: dispatch `Health check` and merge only when that run is green (unless the change is
+   the fix for what it reports, rule 5), and look at `gh run list --workflow ansible.yml` and
+   the schedules (`os-patch` Sunday 03:00 UTC, `maintenance` on the 1st, 04:00 UTC) so that
+   no scheduled run starts from the new `main` before the agent's own run.
+
+   **Renovate.** Renovate pull requests follow the `maintenance` skill (release notes, order,
+   one at a time) and are merged only when the owner agreed to the update in the
+   conversation. Before merging, the agent says in a comment which workflow follows:
+   `platform` for anything in `platform/releases.yml` (charts, Helm, local-path-provisioner),
+   `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`; one minor version at a time),
+   `site` for anything else in `group_vars`, and for Ansible in `requirements.txt` a `site`
+   dry run (`check`) right after the merge, before the next scheduled run. A GitHub Actions
+   update needs no run beyond its own checks. When the update needs other changes too, the
+   agent opens its own pull request with the version bump and those changes together, and
+   closes Renovate's after its own is merged, only when both name the same version; it does
+   not push to Renovate branches.
+
+   **`config` repository.** No pull request: read the diff critically before the push, and
+   tell the owner in the conversation what was left open.
 2. **Servers are changed only by GitHub Actions** (`Run playbook` workflow). Reading state is
    done with the `Health check` workflow first. When that is not enough, the agent may log in
    directly from the owner's machine **for debugging only**: `ssh <inventory name>` (the owner
@@ -116,12 +157,28 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 3. **Supervise what you start.** After dispatching a workflow, watch it to the end, read the log
    on failure, and report the outcome truthfully, including partial failures. Use the
    `run-workflow` skill.
-4. **The owner approves in the conversation, not per run.** The owner does not want to review
-   every pull request or run: what was agreed in the conversation may be merged and executed
-   by the agent without asking again. Anything not discussed, anything that changes an
-   architecture decision above, and everything in rule 6 still needs the owner's answer first.
-   If the owner later adds a required reviewer to the `production` environment, runs wait
-   there: never try to bypass or self-approve that.
+4. **The owner approves in the conversation, not per run, and expects the whole task.** The
+   owner does not want to review every pull request or run. What was agreed in the
+   conversation is carried to the end by the agent without asking again: pull request, review
+   until clean (rule 1), merge, workflow run, verification (`Health check`, rule 2), report. Do not
+   stop in the middle to ask for a merge or a run. What still needs the owner's answer first:
+   anything not discussed, anything that changes an architecture decision above, everything
+   in rule 6, and every step a skill or document leaves to the owner (for example the switch
+   over of a moved workload in `deploy-app`). What still stops a task:
+   - rules 5 and 7 as they are written;
+   - a review that does not become clean (rule 1);
+   - a failed run or a failed verification: report it truthfully. Fix forward only when the
+     fix stays inside what was agreed; otherwise the next step is the owner's;
+   - a protection someone set up: a required check or reviewer, a branch protection, a
+     required reviewer on the `production` environment, a denied tool permission. Wait for
+     it or say once what is needed, finish everything that does not depend on it, and never
+     reach the same action by another route or self-approve.
+
+   The same holds in the other repositories a task touches (application charts and values;
+   not the `config` repository, which rule 1 covers):
+   their own agent instructions come first, the review of rule 1 applies there too, and
+   their own checks and protections decide when a merge is possible, not `Lint` of this
+   repository. A repository without checks is merged after a clean review only.
 5. **One node at a time.** Anything disruptive (reboot, upgrade, drain) is rolling with
    `serial: 1`. Never run a disruptive action while the health check reports a degraded cluster,
    unless that action is the fix.

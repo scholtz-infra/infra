@@ -26,12 +26,14 @@ Platform apps are Helm releases listed in `platform/releases.yml`, installed in 
 6. Network: the new namespace is closed to all other namespaces. Add one `network_allow` entry
    to `platform/network.yml` per namespace that must reach it, limited to the service port. Only
    add what the owner asked for; if a chart's components span several namespaces, list each pair.
-7. PR, merge, run `platform` (`run-workflow`), then the health check.
+7. PR, review until ready and merge (AGENTS.md rule 1), run `platform` (`run-workflow`), then
+   the health check.
 8. Document in the PR how applications reach the service (DNS name, port, secret name).
 
 ## Upgrade
 
-Bump `version` (Renovate does this), read the chart's upgrade notes, merge, run `platform`.
+Bump `version` (Renovate does this), read the chart's upgrade notes and give them to the owner.
+Once the owner agreed: review, merge (AGENTS.md rule 1), run `platform`.
 Cilium and Longhorn: one minor version at a time.
 
 ## Allow traffic between namespaces
