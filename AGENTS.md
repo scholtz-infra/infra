@@ -102,16 +102,26 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    is the exception: it has no workflows and no checks, changes are committed to its `main`
    directly; they reach the cluster only through an `apps` run.) One topic per PR, and the PR
    description says what will change on the servers and which workflow has to run after merge.
-   **Review before merge.** The agent reviews the pull request with `/code-review high <PR>`,
-   fixes the findings, and reviews again, until a review has no finding of severity
-   `important`; that is a clean review. Lesser findings are fixed when the fix is small. Every
-   finding that is left open is named in a comment on the pull request with the reason (the
-   comment is public: rule about application details applies). Then the agent merges the pull
-   request itself, when `Lint` is green and the change follows what was agreed with the owner
-   in the conversation (rule 4), and goes on with the workflow the description names, if any.
-   This holds for every merge the skills describe, and for Renovate pull requests. In the
-   `config` repository there is no pull request: read the diff critically before the push,
-   and tell the owner in the conversation what was left open.
+   **Review before merge.** The agent reviews the pull request with `/code-review high <PR>`
+   and fixes what the review finds, then reviews again. A review counts only if it read the
+   diff of this pull request at the commit that is merged: any push after it needs another
+   review and a green `Lint` on the new commit. It is clean when every `important` finding is
+   either fixed or, after the agent checked it, answered with the reason why it is wrong or
+   left out. Other findings are fixed in the same pull request only when they belong to its
+   topic and the fix is small; findings outside the topic go to a pull request or issue of
+   their own. Every finding left open is named in a comment on the pull request with the
+   reason. That comment is public like everything here: nothing about the owner's
+   applications, no server address, port or secret. When three rounds have not given a clean
+   review, stop and ask the owner. When a fix changes what happens on the servers, update the
+   description. Then the agent merges, when `Lint` is green and the change follows what was
+   agreed with the owner in the conversation (rule 4), and goes on with the workflow the
+   description names, if any. A change that needs a disruptive run or is a version bump is
+   merged only while the last `Health check` is green, so that `main` does not get ahead of
+   the cluster. Renovate pull requests follow the `maintenance` skill (release notes, order,
+   one at a time) and are merged only when the owner agreed to the update in the
+   conversation; the agent does not push to Renovate branches. In the `config` repository
+   there is no pull request: read the diff critically before the push, and tell the owner in
+   the conversation what was left open.
 2. **Servers are changed only by GitHub Actions** (`Run playbook` workflow). Reading state is
    done with the `Health check` workflow first. When that is not enough, the agent may log in
    directly from the owner's machine **for debugging only**: `ssh <inventory name>` (the owner
@@ -129,9 +139,11 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    conversation is carried to the end by the agent without asking again: pull request, review
    until clean (rule 1), merge, workflow run, verification on the cluster, report. Do not
    stop in the middle to ask for a merge or a run. What still needs the owner's answer first:
-   anything not discussed, anything that changes an architecture decision above, and
-   everything in rule 6. What still stops a task:
-   - rules 5 and 7: no disruptive run and no version bump on a degraded cluster;
+   anything not discussed, anything that changes an architecture decision above, everything
+   in rule 6, and every step a skill or document leaves to the owner (for example the switch
+   over of a moved workload in `deploy-app`). What still stops a task:
+   - rules 5 and 7 as they are written;
+   - a review that does not become clean (rule 1);
    - a failed run or a failed verification: report it truthfully. Fix forward only when the
      fix stays inside what was agreed; otherwise the next step is the owner's;
    - a protection someone set up: a required check or reviewer, a branch protection, a
@@ -140,8 +152,9 @@ workflows: every pipeline is here. A secret belongs in neither repository.
      reach the same action by another route or self-approve.
 
    The same holds in the other repositories a task touches (application charts and values):
+   their own agent instructions come first, the review of rule 1 applies there too, and
    their own checks and protections decide when a merge is possible, not `Lint` of this
-   repository.
+   repository. A repository without checks is merged after a clean review only.
 5. **One node at a time.** Anything disruptive (reboot, upgrade, drain) is rolling with
    `serial: 1`. Never run a disruptive action while the health check reports a degraded cluster,
    unless that action is the fix.
