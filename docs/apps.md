@@ -33,7 +33,27 @@ namespaces:
       - namespace: monitoring
         ports: [9090]
   - name: my-jobs             # no web traffic, reachable from nowhere else
+  - name: my-node
+    public_ports: [4160]      # TCP ports of its pods that accept connections from the internet
 ```
+
+### A port open to the internet (`public_ports`)
+
+For the rare application that speaks its own protocol with the outside world (a peer-to-peer
+node, for example). Websites use `web: true` and the ingress instead. Two things are needed,
+and either one alone opens nothing:
+
+1. `public_ports` in `namespaces.yml`: the ports **the pods listen on**. The playbook adds a
+   policy that lets the internet reach these ports of the pods of this namespace.
+2. a Service of type `NodePort` in that namespace, with a fixed `nodePort` between 30000 and
+   32767: the port number seen **from outside**, on the public address of the servers. Set
+   `externalTrafficPolicy: Local` on it: the pod then sees the address of the caller, and only
+   the server that runs the pod answers on the port.
+
+The traffic does not pass the load balancer and not the host firewall's list of open ports:
+Cilium takes connections to a node port off the network card and hands them to the pod, and
+the network policy decides. Such a port is public for everybody, there is no TLS and no
+login in front of it: only for protocols that are meant to be public.
 
 ## What the `apps` playbook does
 
@@ -43,7 +63,8 @@ For every namespace in `namespaces.yml`:
 2. creates the service account `vault-secrets` and the `VaultAuth` object `vault`, which let the
    Vault Secrets Operator read `kv/<namespace>/` for this namespace and nothing else;
 3. applies the network policies: traffic inside the namespace is allowed, from the ingress only
-   with `web: true`, from another namespace only when listed in `allow_from`. Policies that are
+   with `web: true`, from the internet only on `public_ports`, from another namespace only
+   when listed in `allow_from`. Policies that are
    no longer listed are removed;
 4. runs `kubectl apply -n <namespace>` on everything in `apps/<namespace>/`. A manifest that
    names a different namespace is refused.

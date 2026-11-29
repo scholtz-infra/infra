@@ -37,6 +37,11 @@ that creates a `hostPath` PersistentVolume with a node affinity plus a claim bou
 `Pending` while its server is drained: say so to the owner. The playbook does not wait for the
 pods; check them afterwards.
 
+## A port open to the internet
+
+Not for websites. `public_ports` in `namespaces.yml` plus a NodePort Service with
+`externalTrafficPolicy: Local` (`docs/apps.md`). Every such port needs the owner's yes first.
+
 ## Verify (read-only, `ssh <control-plane node>`)
 
 ```bash

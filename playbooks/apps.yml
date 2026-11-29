@@ -46,10 +46,14 @@
           - item.name not in apps_reserved_namespaces
           - not item.name.startswith('kube-')
           - item.web | default(false) is boolean
+          - item.public_ports | default([]) | reject('integer') | list | length == 0
+          - item.public_ports | default([]) | select('integer') | reject('ge', 1) | list | length == 0
+          - item.public_ports | default([]) | select('integer') | reject('le', 65535) | list | length == 0
           - item.allow_from | default([]) | rejectattr('namespace', 'string') | list | length == 0
         fail_msg: >-
           namespaces.yml: every entry needs a valid `name` that is not a platform or tenant
-          namespace; `web` is true or false; every `allow_from` entry needs a `namespace`.
+          namespace; `web` is true or false; `public_ports` is a list of port numbers; every
+          `allow_from` entry needs a `namespace`.
         quiet: true
       loop: "{{ apps_namespaces }}"
       loop_control:

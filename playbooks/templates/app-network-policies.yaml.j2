@@ -33,6 +33,30 @@ spec:
     - fromEntities:
         - ingress
 {% endif %}
+{% if app.public_ports | default([]) %}
+---
+# Reached through a NodePort service of the namespace. Cilium delivers node-port traffic to the
+# pod before the host firewall's input chain sees it: this policy is what opens the port.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-from-internet
+  namespace: {{ app.name }}
+  labels:
+    {{ managed }}
+spec:
+  description: Pods in this namespace accept connections from the internet on the listed ports
+  endpointSelector: {}
+  ingress:
+    - fromEntities:
+        - world
+      toPorts:
+        - ports:
+{% for port in app.public_ports %}
+            - port: "{{ port }}"
+              protocol: TCP
+{% endfor %}
+{% endif %}
 {% for rule in app.allow_from | default([]) %}
 ---
 apiVersion: networking.k8s.io/v1
