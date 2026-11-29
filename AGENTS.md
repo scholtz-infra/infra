@@ -2,7 +2,8 @@
 
 Instructions for AI agents (and humans) operating this repository. This repo is the single source
 of truth for a Kubernetes cluster on Hetzner dedicated servers. The agent manages the
-infrastructure; the owner oversees it through pull requests, workflow approvals and run history.
+infrastructure; the owner agrees to changes in the conversation and oversees them through the
+merged pull requests (with the review findings left open, in their comments) and the run history.
 
 ## What is managed here
 
@@ -103,11 +104,13 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    directly; they reach the cluster only through an `apps` run.) One topic per PR, and the PR
    description says what will change on the servers and which workflow has to run after merge.
    **Review before merge.** The agent reviews the pull request with `/code-review high <PR>`
-   and fixes what the review finds, then reviews again. A review counts only if it read the
-   diff of this pull request at the commit that is merged: any push after it needs another
-   review and a green `Lint` on the new commit. It is clean when every `important` finding is
-   either fixed or, after the agent checked it, answered with the reason why it is wrong or
-   left out. Other findings are fixed in the same pull request only when they belong to its
+   and fixes what the review finds, then reviews again. A review counts only for the head
+   commit of the pull request it read: note that commit (`gh pr view <PR> --json headRefOid`)
+   before the review, and merge with `gh pr merge <PR> --merge --match-head-commit <sha>`, so
+   that any push after the review (a fix, a rebase) needs another review and a green `Lint`.
+   The review is clean when it has no `important` finding, or only ones the agent checked and
+   answered with the reason why they are wrong or left out; a review after which something was
+   fixed is not the clean one, the next review is. Rounds are counted per review. Other findings are fixed in the same pull request only when they belong to its
    topic and the fix is small; findings outside the topic go to a pull request or issue of
    their own. Every finding left open is named in a comment on the pull request with the
    reason. That comment is public like everything here: nothing about the owner's
@@ -117,9 +120,11 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    agreed with the owner in the conversation (rule 4), and goes on with the workflow the
    description names, if any. A change that needs a disruptive run or is a version bump is
    merged only while the last `Health check` is green, so that `main` does not get ahead of
-   the cluster. Renovate pull requests follow the `maintenance` skill (release notes, order,
+   the cluster, unless the change is the fix for what the health check reports (rule 5). Renovate pull requests follow the `maintenance` skill (release notes, order,
    one at a time) and are merged only when the owner agreed to the update in the
-   conversation; the agent does not push to Renovate branches. In the `config` repository
+   conversation; the agent does not push to Renovate branches: a fix the update needs goes
+   into a pull request of its own, merged first, and Renovate's rebase after it needs a new
+   review. In the `config` repository
    there is no pull request: read the diff critically before the push, and tell the owner in
    the conversation what was left open.
 2. **Servers are changed only by GitHub Actions** (`Run playbook` workflow). Reading state is
@@ -151,7 +156,8 @@ workflows: every pipeline is here. A secret belongs in neither repository.
      it or say once what is needed, finish everything that does not depend on it, and never
      reach the same action by another route or self-approve.
 
-   The same holds in the other repositories a task touches (application charts and values):
+   The same holds in the other repositories a task touches (application charts and values;
+   not the `config` repository, which rule 1 covers):
    their own agent instructions come first, the review of rule 1 applies there too, and
    their own checks and protections decide when a merge is possible, not `Lint` of this
    repository. A repository without checks is merged after a clean review only.
