@@ -102,11 +102,16 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    is the exception: it has no workflows and no checks, changes are committed to its `main`
    directly; they reach the cluster only through an `apps` run.) One topic per PR, and the PR
    description says what will change on the servers and which workflow has to run after merge.
-   Before merging, the agent reviews its own pull request (`/code-review` on the PR), fixes
-   the findings and reviews again, until a review comes back without a finding that has to be
-   fixed; findings it decides not to fix are answered in a comment on the pull request. Then
-   the agent merges it itself, when `Lint` is green and the change follows what was agreed
-   with the owner in the conversation (rule 4), and goes on with the workflow run.
+   **Review before merge.** The agent reviews the pull request with `/code-review high <PR>`,
+   fixes the findings, and reviews again, until a review has no finding of severity
+   `important`; that is a clean review. Lesser findings are fixed when the fix is small. Every
+   finding that is left open is named in a comment on the pull request with the reason (the
+   comment is public: rule about application details applies). Then the agent merges the pull
+   request itself, when `Lint` is green and the change follows what was agreed with the owner
+   in the conversation (rule 4), and goes on with the workflow the description names, if any.
+   This holds for every merge the skills describe, and for Renovate pull requests. In the
+   `config` repository there is no pull request: read the diff critically before the push,
+   and tell the owner in the conversation what was left open.
 2. **Servers are changed only by GitHub Actions** (`Run playbook` workflow). Reading state is
    done with the `Health check` workflow first. When that is not enough, the agent may log in
    directly from the owner's machine **for debugging only**: `ssh <inventory name>` (the owner
@@ -120,16 +125,23 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    on failure, and report the outcome truthfully, including partial failures. Use the
    `run-workflow` skill.
 4. **The owner approves in the conversation, not per run, and expects the whole task.** The
-   owner does not want to review every pull request or run: what was agreed in the
-   conversation is merged and executed by the agent without asking again, to the end:
-   pull request, review until clean (rule 1), merge, workflow run, verification on the
-   cluster, report. Do not stop in the middle to ask for a merge or a run. The same holds for
-   the other repositories a task touches (application charts and values, the `config`
-   repository). If a tool permission blocks a merge or a run, say so once, with what is
-   needed to unblock it, and finish everything that does not depend on it. Anything not discussed, anything that changes an
-   architecture decision above, and everything in rule 6 still needs the owner's answer first.
-   If the owner later adds a required reviewer to the `production` environment, runs wait
-   there: never try to bypass or self-approve that.
+   owner does not want to review every pull request or run. What was agreed in the
+   conversation is carried to the end by the agent without asking again: pull request, review
+   until clean (rule 1), merge, workflow run, verification on the cluster, report. Do not
+   stop in the middle to ask for a merge or a run. What still needs the owner's answer first:
+   anything not discussed, anything that changes an architecture decision above, and
+   everything in rule 6. What still stops a task:
+   - rules 5 and 7: no disruptive run and no version bump on a degraded cluster;
+   - a failed run or a failed verification: report it truthfully. Fix forward only when the
+     fix stays inside what was agreed; otherwise the next step is the owner's;
+   - a protection someone set up: a required check or reviewer, a branch protection, a
+     required reviewer on the `production` environment, a denied tool permission. Wait for
+     it or say once what is needed, finish everything that does not depend on it, and never
+     reach the same action by another route or self-approve.
+
+   The same holds in the other repositories a task touches (application charts and values):
+   their own checks and protections decide when a merge is possible, not `Lint` of this
+   repository.
 5. **One node at a time.** Anything disruptive (reboot, upgrade, drain) is rolling with
    `serial: 1`. Never run a disruptive action while the health check reports a degraded cluster,
    unless that action is the fix.
