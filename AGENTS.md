@@ -106,8 +106,10 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    **Review before merge.** Each `/code-review high <PR>` run is one round. Note the head
    commit before it (`gh pr view <PR> --json headRefOid`); the round applies to that commit
    only. Fix every `important` finding, or show that it is wrong and say why in a comment on
-   the pull request; a rebutted finding counts as closed, also when a later round repeats it.
-   A real `important` bug is never left open without the owner's answer. Smaller findings are
+   the pull request. A rebutted finding stays closed when a later round repeats it with
+   nothing new; when a later round repeats it with a new argument or failure case, or the
+   agent is not sure, the owner decides. A real `important` bug is never left open without
+   the owner's answer. Smaller findings are
    fixed in the same pull request when they belong to its topic and the fix is small,
    otherwise they go to a pull request or issue of their own or are named in the comment with
    the reason. A new round is needed after every push that fixes an `important` finding; a
@@ -131,11 +133,15 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 
    **Renovate.** Renovate pull requests follow the `maintenance` skill (release notes, order,
    one at a time) and are merged only when the owner agreed to the update in the
-   conversation. Before merging, the agent says in a comment which workflow follows: `platform`
-   for a chart version, `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`), `site`
-   for anything else in `group_vars`. When the update needs other changes too, the agent opens
-   its own pull request with the version bump and those changes together, and closes
-   Renovate's; it does not push to Renovate branches.
+   conversation. Before merging, the agent says in a comment which workflow follows:
+   `platform` for anything in `platform/releases.yml` (charts, Helm, local-path-provisioner),
+   `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`; one minor version at a time),
+   `site` for anything else in `group_vars`, and for Ansible in `requirements.txt` a `site`
+   dry run (`check`) right after the merge, before the next scheduled run. A GitHub Actions
+   update needs no run beyond its own checks. When the update needs other changes too, the
+   agent opens its own pull request with the version bump and those changes together, and
+   closes Renovate's after its own is merged, only when both name the same version; it does
+   not push to Renovate branches.
 
    **`config` repository.** No pull request: read the diff critically before the push, and
    tell the owner in the conversation what was left open.
@@ -154,7 +160,7 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 4. **The owner approves in the conversation, not per run, and expects the whole task.** The
    owner does not want to review every pull request or run. What was agreed in the
    conversation is carried to the end by the agent without asking again: pull request, review
-   until clean (rule 1), merge, workflow run, verification on the cluster, report. Do not
+   until clean (rule 1), merge, workflow run, verification (`Health check`, rule 2), report. Do not
    stop in the middle to ask for a merge or a run. What still needs the owner's answer first:
    anything not discussed, anything that changes an architecture decision above, everything
    in rule 6, and every step a skill or document leaves to the owner (for example the switch
