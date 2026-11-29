@@ -15,7 +15,7 @@ infrastructure; the owner oversees it through pull requests, workflow approvals 
 | Application secrets (HashiCorp Vault, synced into Kubernetes Secrets) | Helm; initialised, unsealed and configured by Ansible | `playbooks/tasks/vault-*.yml`, `playbooks/vault-import.yml`, `docs/vault.md` |
 | Vault snapshots (local, every 6 hours, encrypted by Vault) | systemd timer on the control-plane nodes | `roles/vaultbackup`, `docs/vault.md` |
 | Access for application repositories | GitHub OIDC + RBAC | `platform/tenants.yml`, `docs/app-deploy.md` |
-| Applications without a pipeline of their own | Manifests in the private `config` repository, applied by Ansible | `playbooks/apps.yml`, `docs/apps.md` |
+| Applications without a pipeline of their own | Manifests and Helm releases in the private `config` repository, applied by Ansible | `playbooks/apps.yml`, `docs/apps.md` |
 | Network access between namespaces | Cilium / Kubernetes network policies, deny-first | `platform/network.yml` |
 | OS patching, Kubernetes upgrades | Ansible, rolling, one node at a time | `playbooks/os-patch.yml`, `playbooks/k8s-upgrade.yml` |
 | etcd snapshots and defragmentation, certificate renewal, housekeeping | systemd timer on the nodes, monthly playbook | `roles/etcd`, `playbooks/maintenance.yml` |
@@ -66,7 +66,10 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   challenge (`letsencrypt-http` and `letsencrypt-http-staging`; for any other hostname that
   already points at the load balancer). A namespace only receives web traffic if it is in `network_web`.
 - **Storage**: `longhorn` (default StorageClass, replicated across nodes once there are several)
-  and `local-path` (node-local disk, fastest, pod is pinned to its node).
+  and `local-path` (node-local disk, fastest, pod is pinned to its node). The data volumes of
+  a server (`/mnt/...`, `docs/storage.md`) have no StorageClass: an application of the `config`
+  repository gets a directory there through a `hostPath` PersistentVolume with a node affinity
+  for that server (`docs/apps.md`). Never pin such a pod with `spec.nodeName`.
 - **Server access**: Ansible logs in as the unprivileged user `infra` (key only, no password)
   and becomes root with passwordless sudo. Root login over SSH, with a key or with the
   root password, stays possible as the owner's last resort (`PermitRootLogin yes`,
@@ -147,7 +150,8 @@ Playbooks:
   (`docs/storage.md`); never touches a volume that already exists.
 - `maintenance` - etcd snapshot and defragmentation, kubeadm certificate renewal, Vault unseal,
   housekeeping; every step only acts when needed.
-- `apps` - applies the namespaces, network policies and manifests of the `config` repository
+- `apps` - applies the namespaces, network policies and manifests of the `config` repository,
+  creates the server directories and installs the Helm releases listed in its `helm.yml`
   (`docs/apps.md`); never deletes anything except unlisted network policies.
 - `vault-import` - writes the content of the temporary `VAULT_IMPORT` repository secret into
   Vault (`docs/vault.md`); delete that secret after the run.

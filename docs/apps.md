@@ -19,6 +19,7 @@ in neither.
 ```text
 namespaces.yml            the namespaces, and who may reach them
 apps/<namespace>/*.yaml   Kubernetes manifests of that namespace
+helm.yml                  Helm releases, and the directories they need on a server (optional)
 docs/                     how to add an application, how its secrets are handled
 ```
 
@@ -47,11 +48,78 @@ For every namespace in `namespaces.yml`:
 4. runs `kubectl apply -n <namespace>` on everything in `apps/<namespace>/`. A manifest that
    names a different namespace is refused.
 
+Then, for every release in `helm.yml`: creates its directories on the servers and installs or
+upgrades the release ([Helm releases](#helm-releases)).
+
 Namespaces that belong to the platform or to a tenant repository (`platform/tenants.yml`) are
 rejected.
 
 To let an application reach a platform service (for example a shared Redis), add the pair to
 `network_allow` in `platform/network.yml` of this repository, as for any other namespace.
+
+## Helm releases
+
+An application that is published as a Helm chart is listed in `helm.yml` instead of being
+written out as manifests:
+
+```yaml
+releases:
+  - name: my-node               # release name, unique in the file
+    namespace: my-node          # must be listed in namespaces.yml
+    repo: https://example.github.io/charts/
+    chart: my-node
+    version: "1.2.3"            # pinned; a new version = change it here and run `apps`
+    values_urls:                # values read from an https address at the time of the run
+      - https://raw.githubusercontent.com/example/charts/main/deploy/s-01-de.yaml
+    values_files:               # values kept in the configuration repository
+      - helm/my-node/values.yaml
+    host_dirs:                  # directories the release needs on a server's data volume
+      - host: s-01-de
+        path: /mnt/nvme1/my-node
+        owner: 1000             # numeric user and group id of the directory; default 1000
+        mode: "0750"            # default 0750
+```
+
+- **Values** are applied in this order: the addresses, then the files, so a file overrides an
+  address. Use an address when another repository owns the settings of the deployment, a file
+  for anything that must stay private. An address is fetched when the playbook runs: what is
+  deployed is whatever is published there at that moment (GitHub serves a changed raw file up
+  to five minutes late). Never put a secret in either; a chart reads secrets from a Kubernetes
+  Secret that a `VaultStaticSecret` in `apps/<namespace>/` creates.
+- **The namespace** is created by the steps above, with its pod security standard and network
+  policies. A release cannot add a namespace of its own.
+- **A chart is trusted like a manifest and more**: Helm runs with full cluster rights, so a
+  chart can create cluster-wide objects (a PersistentVolume, for example). Only list charts
+  you trust.
+- The playbook does not wait for the pods of a release to become ready (some applications need
+  hours for that) and it never uninstalls a release.
+
+### Data on a server's own disk
+
+The data volumes of a server ([storage.md](storage.md)) have no StorageClass. An application
+gets a directory on one of them like this:
+
+1. `host_dirs` creates the directory, owned by the user the container runs as. It is only
+   created below a volume that is listed for that server in `host_vars` and that is mounted
+   at that moment; otherwise the run stops.
+2. The chart creates a PersistentVolume of type `hostPath` for that directory, with a node
+   affinity for the server, and a PersistentVolumeClaim bound to exactly that volume
+   (`volumeName`). The pod mounts the claim. A pod cannot name a host path itself: the pod
+   security standard `baseline` forbids it.
+
+What keeps this safe when the cluster has several servers:
+
+- **The pod follows the volume.** The scheduler only places it on the server named in the
+  volume's node affinity. Do not pin with `spec.nodeName`: that bypasses the scheduler, and a
+  drained server gets the pod straight back during patching. A node selector on
+  `kubernetes.io/hostname` (or the volume alone) is correct.
+- **`hostPath.type: Directory`** makes the pod wait when the directory is missing, for example
+  because the data volume failed to mount (`nofail`). Without it the directory would be
+  created on the system disk and the application would fill it.
+- **No failover.** The data is on one disk of one server, without redundancy on the NVMe
+  volumes. While that server is drained or down the pod is `Pending`; it does not start
+  elsewhere. Only for data that can be fetched again or that the application replicates.
+- The volume is `Retain`: uninstalling the release leaves the directory and its content.
 
 ## Deploying a change
 
@@ -59,12 +127,13 @@ To let an application reach a platform service (for example a shared Redis), add
 2. Run `Run playbook` with `apps` (skill `run-workflow`). The run log lists the objects that
    were created or changed, by name. Manifest contents are never printed: the log is public.
 
-`apps` is safe to repeat and only touches the namespaces listed in `namespaces.yml`.
+`apps` is safe to repeat and only touches the namespaces listed in `namespaces.yml`, plus what
+the charts in `helm.yml` create and the directories listed there.
 
 ## What it does not do
 
-- **It never deletes.** Removing a manifest or a namespace from the repository leaves the object
-  in the cluster. Deleting is a decision for the owner (rule 6 in `AGENTS.md`).
+- **It never deletes.** Removing a manifest, a release or a namespace from the repository leaves
+  the object, the release and the directory on the server where they are. Deleting is a decision for the owner (rule 6 in `AGENTS.md`).
 - **It does not write secrets.** Values go into Vault through the web UI or the `vault-import`
   playbook ([vault.md](vault.md)).
 - **It does not build images.** Manifests name an image tag; a new version is deployed by
