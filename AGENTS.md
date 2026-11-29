@@ -102,8 +102,11 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    is the exception: it has no workflows and no checks, changes are committed to its `main`
    directly; they reach the cluster only through an `apps` run.) One topic per PR, and the PR
    description says what will change on the servers and which workflow has to run after merge.
-   The agent merges its own pull request when `Lint` is green and the change follows what was
-   agreed with the owner in the conversation (rule 4).
+   Before merging, the agent reviews its own pull request (`/code-review` on the PR), fixes
+   the findings and reviews again, until a review comes back without a finding that has to be
+   fixed; findings it decides not to fix are answered in a comment on the pull request. Then
+   the agent merges it itself, when `Lint` is green and the change follows what was agreed
+   with the owner in the conversation (rule 4), and goes on with the workflow run.
 2. **Servers are changed only by GitHub Actions** (`Run playbook` workflow). Reading state is
    done with the `Health check` workflow first. When that is not enough, the agent may log in
    directly from the owner's machine **for debugging only**: `ssh <inventory name>` (the owner
@@ -116,9 +119,14 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 3. **Supervise what you start.** After dispatching a workflow, watch it to the end, read the log
    on failure, and report the outcome truthfully, including partial failures. Use the
    `run-workflow` skill.
-4. **The owner approves in the conversation, not per run.** The owner does not want to review
-   every pull request or run: what was agreed in the conversation may be merged and executed
-   by the agent without asking again. Anything not discussed, anything that changes an
+4. **The owner approves in the conversation, not per run, and expects the whole task.** The
+   owner does not want to review every pull request or run: what was agreed in the
+   conversation is merged and executed by the agent without asking again, to the end:
+   pull request, review until clean (rule 1), merge, workflow run, verification on the
+   cluster, report. Do not stop in the middle to ask for a merge or a run. The same holds for
+   the other repositories a task touches (application charts and values, the `config`
+   repository). If a tool permission blocks a merge or a run, say so once, with what is
+   needed to unblock it, and finish everything that does not depend on it. Anything not discussed, anything that changes an
    architecture decision above, and everything in rule 6 still needs the owner's answer first.
    If the owner later adds a required reviewer to the `production` environment, runs wait
    there: never try to bypass or self-approve that.
