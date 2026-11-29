@@ -106,28 +106,36 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    **Review before merge.** Each `/code-review high <PR>` run is one round. Note the head
    commit before it (`gh pr view <PR> --json headRefOid`); the round applies to that commit
    only. Fix every `important` finding, or show that it is wrong and say why in a comment on
-   the pull request; a real `important` bug is never left open without the owner's answer.
-   Smaller findings are fixed in the same pull request when they belong to its topic and the
-   fix is small, otherwise they go to a pull request or issue of their own or are named in
-   the comment with the reason. Then review again. The pull request is ready when a round
-   finds no `important` finding that is still open; fixing smaller findings after that round
-   needs a green `Lint` but no further round. Merge with
-   `gh pr merge <PR> --merge --match-head-commit <sha of the last round or of the small fixes>`.
-   After the third round with `important` findings, stop and ask the owner. Comments are
-   public like everything here: nothing about the owner's applications, no server address,
-   port or secret. When a fix changes what happens on the servers, update the description.
+   the pull request; a rebutted finding counts as closed, also when a later round repeats it.
+   A real `important` bug is never left open without the owner's answer. Smaller findings are
+   fixed in the same pull request when they belong to its topic and the fix is small,
+   otherwise they go to a pull request or issue of their own or are named in the comment with
+   the reason. A new round is needed after every push that fixes an `important` finding; a
+   comment alone needs none. The pull request is ready when the last round left no
+   `important` finding open. Commits after that round may only fix the smaller findings it
+   named, without changing behaviour beyond them; they need a green `Lint`, and anything more
+   needs another round. Merge with `gh pr merge <PR> --merge --match-head-commit <sha>` (the
+   head the last round read, or the head after those small fixes). After the third round
+   that leaves an `important` finding open, stop and ask the owner. Comments in this public
+   repository contain nothing about the owner's applications, no server address, port or
+   secret; in a private repository the usual care applies. When a fix changes what happens
+   on the servers, update the description.
 
    **Merge and run.** The agent merges when `Lint` is green and the change follows what was
-   agreed with the owner in the conversation (rule 4), and runs the workflow the description
-   names right after the merge, before anything else runs from `main`. A change that needs a
-   disruptive run or is a version bump is merged only while the last `Health check` is green,
-   unless the change is the fix for what the health check reports (rule 5).
+   agreed with the owner in the conversation (rule 4), and runs the workflow the change needs
+   right after the merge. Before merging a change that needs a disruptive run or is a version
+   bump: dispatch `Health check` and merge only when that run is green (unless the change is
+   the fix for what it reports, rule 5), and look at `gh run list --workflow ansible.yml` and
+   the schedules (`os-patch` Sunday 03:00 UTC, `maintenance` on the 1st, 04:00 UTC) so that
+   no scheduled run starts from the new `main` before the agent's own run.
 
    **Renovate.** Renovate pull requests follow the `maintenance` skill (release notes, order,
    one at a time) and are merged only when the owner agreed to the update in the
-   conversation. When the update needs other changes too, the agent opens its own pull
-   request with the version bump and those changes together, and closes Renovate's; it does
-   not push to Renovate branches.
+   conversation. Before merging, the agent says in a comment which workflow follows: `platform`
+   for a chart version, `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`), `site`
+   for anything else in `group_vars`. When the update needs other changes too, the agent opens
+   its own pull request with the version bump and those changes together, and closes
+   Renovate's; it does not push to Renovate branches.
 
    **`config` repository.** No pull request: read the diff critically before the push, and
    tell the owner in the conversation what was left open.
