@@ -34,7 +34,7 @@ approve it yourself.
 1. `cluster-health`: start from a green health check; resolve or explain every open
    `health-alert` first.
 2. Scheduled runs: `gh run list --workflow ansible.yml --limit 10`. Read the result of every
-   run since the last routine, fix failures, and run the health check again.
+   run since the last routine, fix failures within what was agreed (AGENTS.md rule 4), and run the health check again.
    On a single-node cluster say beforehand that a reboot or a certificate renewal makes the API
    and the applications unavailable for a few minutes.
 3. Versions: list open Renovate PRs (`gh pr list --author app/renovate`). Per PR read the
