@@ -28,6 +28,15 @@ pull requests and issues.
 5. Commit and push `~/config` (it has no pull-request rule and no workflows), run `apps`
    (`run-workflow`), then verify.
 
+## An application that comes as a Helm chart, or needs a server's data disk
+
+List it in `~/config/helm.yml` (`docs/apps.md`, "Helm releases"); the namespace still goes into
+`namespaces.yml`. Data on `/mnt/...` of one server: `host_dirs` for the directory, and a chart
+that creates a `hostPath` PersistentVolume with a node affinity plus a claim bound to it
+(`hostPath.type: Directory`, never `spec.nodeName`). Such a workload has no failover and is
+`Pending` while its server is drained: say so to the owner. The playbook does not wait for the
+pods; check them afterwards.
+
 ## Verify (read-only, `ssh <control-plane node>`)
 
 ```bash
@@ -44,6 +53,8 @@ Never print a Secret's data.
 | Event mentions "sealed" or connection refused | Vault is sealed: run `maintenance` |
 | Pod stuck in ContainerCreating, "secret not found" | the VaultStaticSecret above has not synced |
 | Website answers 403 | namespace lacks `web: true` |
+| Pod `Pending`, "node(s) didn't match PersistentVolume's node affinity" or "unschedulable" | its server is cordoned or down; the data is only there |
+| Pod stuck in ContainerCreating, "hostPath type check failed" | the directory is missing: data volume not mounted (`storage`), or `host_dirs` not applied (`apps`) |
 | Certificate not Ready, issuer `letsencrypt` | DNS zone not covered by the Cloudflare token (`kubectl describe challenge`): use `letsencrypt-http` |
 | Certificate not Ready, issuer `letsencrypt-http` | hostname does not point at the load balancer; its port 80 service is missing or has another Proxy protocol setting than 443 (connection closes without an answer); or the host's Ingress lacks `ingress.cilium.io/force-https: disabled` (challenge path answers 301). Test on the node: `curl --haproxy-protocol -H "Host: <host>" http://127.0.0.1:<ingress_http_port>/.well-known/acme-challenge/<token>` |
 
