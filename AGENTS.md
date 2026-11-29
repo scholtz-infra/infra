@@ -103,30 +103,34 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    is the exception: it has no workflows and no checks, changes are committed to its `main`
    directly; they reach the cluster only through an `apps` run.) One topic per PR, and the PR
    description says what will change on the servers and which workflow has to run after merge.
-   **Review before merge.** The agent reviews the pull request with `/code-review high <PR>`
-   and fixes what the review finds, then reviews again. A review counts only for the head
-   commit of the pull request it read: note that commit (`gh pr view <PR> --json headRefOid`)
-   before the review, and merge with `gh pr merge <PR> --merge --match-head-commit <sha>`, so
-   that any push after the review (a fix, a rebase) needs another review and a green `Lint`.
-   The review is clean when it has no `important` finding, or only ones the agent checked and
-   answered with the reason why they are wrong or left out; a review after which something was
-   fixed is not the clean one, the next review is. Rounds are counted per review. Other findings are fixed in the same pull request only when they belong to its
-   topic and the fix is small; findings outside the topic go to a pull request or issue of
-   their own. Every finding left open is named in a comment on the pull request with the
-   reason. That comment is public like everything here: nothing about the owner's
-   applications, no server address, port or secret. When three rounds have not given a clean
-   review, stop and ask the owner. When a fix changes what happens on the servers, update the
-   description. Then the agent merges, when `Lint` is green and the change follows what was
-   agreed with the owner in the conversation (rule 4), and goes on with the workflow the
-   description names, if any. A change that needs a disruptive run or is a version bump is
-   merged only while the last `Health check` is green, so that `main` does not get ahead of
-   the cluster, unless the change is the fix for what the health check reports (rule 5). Renovate pull requests follow the `maintenance` skill (release notes, order,
+   **Review before merge.** Each `/code-review high <PR>` run is one round. Note the head
+   commit before it (`gh pr view <PR> --json headRefOid`); the round applies to that commit
+   only. Fix every `important` finding, or show that it is wrong and say why in a comment on
+   the pull request; a real `important` bug is never left open without the owner's answer.
+   Smaller findings are fixed in the same pull request when they belong to its topic and the
+   fix is small, otherwise they go to a pull request or issue of their own or are named in
+   the comment with the reason. Then review again. The pull request is ready when a round
+   finds no `important` finding that is still open; fixing smaller findings after that round
+   needs a green `Lint` but no further round. Merge with
+   `gh pr merge <PR> --merge --match-head-commit <sha of the last round or of the small fixes>`.
+   After the third round with `important` findings, stop and ask the owner. Comments are
+   public like everything here: nothing about the owner's applications, no server address,
+   port or secret. When a fix changes what happens on the servers, update the description.
+
+   **Merge and run.** The agent merges when `Lint` is green and the change follows what was
+   agreed with the owner in the conversation (rule 4), and runs the workflow the description
+   names right after the merge, before anything else runs from `main`. A change that needs a
+   disruptive run or is a version bump is merged only while the last `Health check` is green,
+   unless the change is the fix for what the health check reports (rule 5).
+
+   **Renovate.** Renovate pull requests follow the `maintenance` skill (release notes, order,
    one at a time) and are merged only when the owner agreed to the update in the
-   conversation; the agent does not push to Renovate branches: a fix the update needs goes
-   into a pull request of its own, merged first, and Renovate's rebase after it needs a new
-   review. In the `config` repository
-   there is no pull request: read the diff critically before the push, and tell the owner in
-   the conversation what was left open.
+   conversation. When the update needs other changes too, the agent opens its own pull
+   request with the version bump and those changes together, and closes Renovate's; it does
+   not push to Renovate branches.
+
+   **`config` repository.** No pull request: read the diff critically before the push, and
+   tell the owner in the conversation what was left open.
 2. **Servers are changed only by GitHub Actions** (`Run playbook` workflow). Reading state is
    done with the `Health check` workflow first. When that is not enough, the agent may log in
    directly from the owner's machine **for debugging only**: `ssh <inventory name>` (the owner
