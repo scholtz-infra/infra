@@ -41,7 +41,9 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   `api.k8s.internal:7443`, which resolves to 127.0.0.1 on every node.
 - **Network**: servers only have public IPs. The host firewall (nftables table `inet hostfw`)
   allows everything between cluster nodes; from the internet only the SSH port; the API and
-  ingress ports only from the load balancer.
+  ingress ports only from the load balancer. The one other way in: a namespace of the `config`
+  repository may open single pod ports to the internet (`public_ports`, reached through a
+  NodePort service on a high port, `docs/apps.md`). Each such port is agreed with the owner.
 - **Non-standard ports, kept secret**: API servers listen on `kube_api_port` (not 6443), which
   exists only in the `K8S_API_PORT` secret; the public API address is
   `https://k8s.biatec.io:<K8S_API_PORT>` through the load balancer. sshd listens on a high port
@@ -50,7 +52,8 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   Cilium is the CNI, replaces kube-proxy, and encrypts pod traffic between nodes with WireGuard.
 - **Deny-first networking**: every pod only accepts traffic from its own namespace and from the
   nodes; DNS is open. Traffic between namespaces, and from the internet, exists only if it is
-  listed in `platform/network.yml`. Never widen the baseline policies in
+  listed in `platform/network.yml` (or, for the namespaces of the `config` repository, in its
+  `namespaces.yml`). Never widen the baseline policies in
   `playbooks/templates/network-policies.yaml.j2` without asking the owner. Outgoing traffic is
   not restricted. Tenant namespaces enforce the `baseline` pod security standard.
 - **Web traffic**: a Hetzner Cloud Load Balancer (167.235.110.199 / 2a01:4f8:1c1f:690b::1,
