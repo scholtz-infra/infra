@@ -18,7 +18,9 @@ description: Check the state of the servers and the Kubernetes cluster (SMART, R
    - Node not Ready / unhealthy pods: download the artifact, identify the node or workload, then
      decide whether it is infrastructure (fix here) or an application (tell the owner).
    - Server unreachable: check the Hetzner status page and ask the owner to look at Robot.
-4. Close the `health-alert` issue only after a green run, with a comment saying what fixed it.
+4. The first green run closes the `health-alert` issue by itself. Add a comment saying what
+   fixed it. The owner was told in Teams when the problems appeared (`docs/notifications.md`);
+   do not send another message for the fix.
 
 The checks live in `scripts/node_health.py` (thresholds at the top) and
 `scripts/health_report.py`; tests in `tests/`.

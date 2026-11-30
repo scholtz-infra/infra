@@ -1,5 +1,7 @@
 # Read-only daily check of disks (SMART, RAID), OS updates, certificates and cluster state.
-# Problems are reported in the issue labelled "health-alert".
+# Problems are reported in the issue labelled "health-alert". The owner gets a Teams message
+# when the problems are new or changed, and one reminder a week (docs/notifications.md); the
+# issue is closed by the first healthy run.
 name: Health check
 
 on:
@@ -44,14 +46,36 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Raise or update the alert issue
         if: steps.report.outputs.status != '0'
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: |
           gh label create health-alert --color B60205 --description "Raised by the health check" --force
           printf '\n[Workflow run](%s/%s/actions/runs/%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> report.md
           issue=$(gh issue list --label health-alert --state open --json number --jq '.[0].number // empty')
+          last_marker=""
           if [ -n "$issue" ]; then
-            gh issue comment "$issue" --body-file report.md
+            # the marker of the last Teams message, stored in the issue by an earlier run
+            last_marker=$(gh issue view "$issue" --json body,comments --jq '[.body, .comments[].body] | join("\n")' \
+              | grep -o '<!-- health-notify [^>]*-->' | tail -n 1 || true)
+            issue_url=$(gh issue view "$issue" --json url --jq .url)
           else
-            gh issue create --title "Infrastructure health problem" --label health-alert --body-file report.md
+            issue_url=$(gh issue create --title "Infrastructure health problem" --label health-alert --body-file report.md)
+          fi
+          python3 scripts/notify_teams.py health report.md --issue-url "$issue_url" --last-marker "$last_marker" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee notify.out
+          marker=$(sed -n 's/^marker=//p' notify.out)
+          if [ -n "$issue" ]; then
+            [ -n "$marker" ] && printf '\n%s\n' "$marker" >> report.md
+            gh issue comment "$issue" --body-file report.md
+          elif [ -n "$marker" ]; then
+            gh issue comment "$issue_url" --body "Teams message sent to the owner. $marker"
+          fi
+      - name: Close the alert issue after a healthy run
+        if: steps.report.outputs.status == '0'
+        run: |
+          issue=$(gh issue list --label health-alert --state open --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Healthy again: [run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           fi
       - uses: actions/upload-artifact@v7
         if: always()

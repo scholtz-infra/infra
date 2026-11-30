@@ -1,0 +1,59 @@
+# Messages to the owner (Microsoft Teams)
+
+The owner is told in Teams when something needs them, and only then. Every message says what
+happened and, numbered, what to do. The address is the repository secret `TEAMS_WEBHOOK_URL`
+([secrets.md](secrets.md)); the messages are built by `scripts/notify_teams.py`.
+
+## When a message is sent
+
+| What happened | Sent by | How often |
+|---|---|---|
+| The health check found problems | `Health check` workflow | once when they appear, again when the list of problems changes, and one reminder a week while it stays the same |
+| A **scheduled** `os-patch` or `maintenance` run failed | `Run playbook` workflow | once per failed run |
+| The agent cannot go on without the owner (a decision, an approval, something only the owner can do) | the agent, with the `Notify owner` workflow | once per task, at the point where it stops |
+
+## When no message is sent
+
+- A health check that fails with the same problems as before. "The same" ignores what changes by
+  itself: the generated part of a pod name, temperatures, percentages, counts.
+- A healthy check, a successful run, a merged pull request, progress of any kind.
+- A failed run that somebody started by hand: whoever started it is watching it.
+- Anything the agent can solve itself within what was agreed.
+
+A message is a request for the owner's time. When in doubt, do not send one; put it in the
+report at the end of the task instead.
+
+## The health alert
+
+The first failing run opens the issue labelled `health-alert`; every further failing run adds
+its report as a comment. A comment that ends with `<!-- health-notify fp=... at=... -->` marks
+a run that sent a Teams message: the next run compares its problems with that marker. The first
+healthy run closes the issue. A problem that comes back later opens a new issue and is
+announced again.
+
+## Sending a message as the agent
+
+```bash
+gh workflow run notify.yml \
+  -f title="Decision needed: <what>" \
+  -f text="<what happened, and why it needs the owner, in two or three sentences>" \
+  -f steps="<first thing to do>|<second>|<what happens if nothing is done>" \
+  -f link="https://github.com/<owner>/<repo>/pull/<n>"
+```
+
+Rules for the text:
+
+- The title says what is needed, not what was done.
+- Steps are things the owner does, in order, each one sentence. The last step may say what
+  happens if nothing is done.
+- One link, to the pull request, issue or run that holds the details.
+- The inputs appear in the public run log: nothing about the owner's applications, no server
+  address, port or secret. Details belong where the link points.
+- One message per task. If the owner is in the conversation, ask there and send nothing.
+
+## Changing the address
+
+Create a new Teams workflow ("Post to a chat or channel when a webhook request is received"),
+copy its address and store it: `gh secret set TEAMS_WEBHOOK_URL`. The workflow must accept an
+Adaptive Card in the `attachments` of the request. To test, send one message with
+`Notify owner`.

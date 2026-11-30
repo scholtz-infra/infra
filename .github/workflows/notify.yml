@@ -1,0 +1,49 @@
+# Sends one Teams message to the owner (docs/notifications.md). For the agent, at the point
+# where a task cannot go on without the owner: a decision, an approval, something only the owner
+# can do. Not for progress or success. The text is public in the run log: nothing about the
+# owner's applications, no server address, port or secret.
+name: Notify owner
+run-name: "Notify owner: ${{ inputs.title }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: What needs the owner, in a few words
+        type: string
+        required: true
+      text:
+        description: What happened and why the owner is needed, two or three sentences
+        type: string
+        required: true
+      steps:
+        description: What the owner has to do, one step per "|"
+        type: string
+        required: true
+      link:
+        description: Where to look (https address of a pull request, issue or run)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Send
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          TITLE: ${{ inputs.title }}
+          TEXT: ${{ inputs.text }}
+          STEPS: ${{ inputs.steps }}
+          LINK: ${{ inputs.link }}
+        run: |
+          args=(--title "$TITLE" --text "$TEXT")
+          IFS='|' read -r -a steps <<< "$STEPS"
+          for step in "${steps[@]}"; do args+=(--step "$step"); done
+          [ -n "$LINK" ] && args+=(--link "Open=$LINK")
+          python3 scripts/notify_teams.py send "${args[@]}"

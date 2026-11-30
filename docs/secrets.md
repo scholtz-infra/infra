@@ -17,6 +17,7 @@ workflows.
 | `VAULT_ROOT_TOKEN` | Run playbook | Configures Vault and writes imported secrets |
 | `VAULT_ADMIN_PASSWORD` | Run playbook | Password of the owner's Vault login `admin` |
 | `CONFIG_REPO_DEPLOY_KEY` | Run playbook (`apps`) | Reads the private `config` repository ([apps.md](apps.md)) |
+| `TEAMS_WEBHOOK_URL` | Health check, Run playbook, Notify owner | Address of the Teams workflow that shows a message to the owner ([notifications.md](notifications.md)). Whoever has it can post there: treat it as a secret |
 | `VAULT_IMPORT` | Run playbook (`vault-import`) | Temporary: secrets to write into Vault; deleted after the run |
 
 Repository secrets can be read by a workflow on any branch of this repository, so only give
