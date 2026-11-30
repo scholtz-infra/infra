@@ -141,8 +141,10 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    dry run (`check`) right after the merge, before the next scheduled run. After a GitHub
    Actions update (workflows, `.github/actions`) run `Health check` once: `Lint` does not
    exercise the workflows that reach the servers, and the next one to find a broken action
-   would be a scheduled run. `requirements-dev.txt` only feeds `Lint`. If such a run fails,
-   revert the update by pull request before the next scheduled run. When the update needs
+   would be a scheduled run. `requirements-dev.txt` only feeds `Lint`. If the dry run fails
+   because of Ansible itself, or the `Health check` run fails in a step before its report
+   (checkout, setup, collection), revert the update by pull request before the next scheduled
+   run; a run that only reports health problems is a health alert, not a reason to revert. When the update needs
    other changes too, the agent opens its own pull request with the version bump and those
    changes together, and closes Renovate's after its own is merged, only when both name the
    same version; it does not push to Renovate branches.

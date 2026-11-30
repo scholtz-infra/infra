@@ -9,21 +9,23 @@ Servers are only changed through the `Run playbook` workflow (`.github/workflows
 It runs from `main`, so the change must be merged first.
 
 1. Preconditions: `gh auth status` works; the relevant PR is merged; no other run is in progress
-   or waiting (`gh run list --workflow ansible.yml --limit 5`: nothing `in_progress`, `queued`
-   or `pending`). All runs share one queue with room for a single waiting run: a run that
-   queues behind yours, or a scheduled one (`os-patch` Sunday 03:00 UTC, `maintenance` on the
-   1st 04:00 UTC), replaces a waiting run without a trace. So do not dispatch while something
-   runs, and not shortly before a scheduled run. For disruptive playbooks (`os-patch`,
+   or waiting: in `gh run list --workflow ansible.yml --limit 5 --json status,displayTitle`
+   every run is `completed` (a run waiting for an approval counts as not completed). All runs
+   share one queue with room for a single waiting run: a run that queues behind yours, or a
+   scheduled one (`os-patch` Sunday 03:00 UTC, `maintenance` on the 1st 04:00 UTC), replaces
+   a waiting run. The replaced run stays in the list as `cancelled`, and nobody is told. So
+   do not dispatch while something runs, and not shortly before a scheduled run. For disruptive playbooks (`os-patch`,
    `k8s-upgrade`) the last `Health check` must be green, unless this run is the fix.
 2. Dispatch:
    ```bash
    gh workflow run ansible.yml -f playbook=<site|platform|os-patch|k8s-upgrade> [-f limit=<hosts>] [-f check=true]
    gh workflow run health.yml          # read-only
    ```
-3. Find the run: `gh run list --workflow ansible.yml --limit 1 --json databaseId,status,url`.
-   Check that it is your run (title, `workflow_dispatch`) and that it left the queue; a run
-   that shows `cancelled` without having started was replaced: dispatch it again when the
-   queue is free.
+3. Find the run:
+   `gh run list --workflow ansible.yml --limit 5 --json databaseId,status,conclusion,event,displayTitle,createdAt,url`.
+   Yours is the newest one with event `workflow_dispatch` and your playbook in the title.
+   If it is `completed` with conclusion `cancelled` and never started, it was replaced in the
+   queue: dispatch it again when every run is `completed`.
    Give the owner the URL. Runs start immediately unless the owner has added a required
    reviewer to the `production` environment; then say that it is waiting for their approval
    and never approve it yourself.
