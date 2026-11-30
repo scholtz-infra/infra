@@ -75,6 +75,15 @@ jobs:
             cat notify.out
           fi
           marker=$(sed -n 's/^marker=//p' notify.out)
+          # a message that was due but did not get through is said where people look
+          if grep -q '^decision=\(new\|changed\|reminder\)$' notify.out && grep -q '^notified=false$' notify.out; then
+            undelivered="The Teams message to the owner could not be delivered (docs/notifications.md)."
+            if [ -n "$issue" ]; then
+              printf '\n%s\n' "$undelivered" >> report.md
+            else
+              gh issue comment "$issue_url" --body "$undelivered"
+            fi
+          fi
           if [ -n "$issue" ]; then
             [ -n "$marker" ] && printf '\n%s\n' "$marker" >> report.md
             gh issue comment "$issue" --body-file report.md

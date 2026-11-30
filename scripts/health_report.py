@@ -41,9 +41,10 @@ def cluster_problems(nodes, pods_text):
 
 def api_problems(nodes, cluster_exists):
     """A run without the node list has no cluster part: on a server that runs etcd that is a
-    problem of its own, not a healthy cluster."""
+    problem of its own, not a healthy cluster. The list is read through the first control-plane
+    node only (playbooks/health.yml)."""
     if nodes is None and cluster_exists:
-        return ["the Kubernetes API did not answer: nodes and pods could not be checked"]
+        return ["the state of the cluster could not be read from its first control-plane node: nodes and pods were not checked"]
     return []
 
 

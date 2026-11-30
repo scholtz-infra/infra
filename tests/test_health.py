@@ -106,6 +106,11 @@ class EtcdTest(unittest.TestCase):
 
 
 class ClusterTest(unittest.TestCase):
+    def test_missing_cluster_data_is_a_problem_once_a_cluster_exists(self):
+        self.assertEqual(len(health_report.api_problems(None, True)), 1)
+        self.assertEqual(health_report.api_problems(None, False), [])
+        self.assertEqual(health_report.api_problems({"items": []}, True), [])
+
     def test_pods(self):
         pods = "\n".join([
             "kube-system cilium-abc Running true",
@@ -133,11 +138,6 @@ class VaultTest(unittest.TestCase):
 
     def test_not_installed(self):
         self.assertEqual(health_report.vault_problems(None, "kube-system coredns-1 Running true\n"), [])
-
-    def test_missing_cluster_data_is_a_problem_once_a_cluster_exists(self):
-        self.assertEqual(len(health_report.api_problems(None, True)), 1)
-        self.assertEqual(health_report.api_problems(None, False), [])
-        self.assertEqual(health_report.api_problems({"items": []}, True), [])
 
     def test_unsealed(self):
         self.assertEqual(health_report.vault_problems({"initialized": True, "sealed": False}, self.PODS), [])

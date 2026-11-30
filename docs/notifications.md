@@ -18,8 +18,11 @@ happened and, numbered, what to do. The address is the repository secret `TEAMS_
 - A health check that fails with the same problems as before, or with fewer. "The same"
   ignores what changes by itself: the generated part of a pod name, the phase of a pod, the
   members of a degraded array during its rebuild, temperatures, percentages, counts.
-- A scheduled run that GitHub cancelled while it was still waiting in the queue: no step of it
-  runs, so nothing can send a message (known gap).
+- Known gaps: a scheduled run that GitHub cancelled while it was still waiting in the queue,
+  or that failed before the repository was checked out, cannot send anything. A scheduled run
+  that somebody cancels by hand does send its "failed" message.
+- A problem that goes away and comes back after the issue was closed is announced again, as
+  a new alert.
 - A healthy check, a successful run, a merged pull request, progress of any kind.
 - A run or a health check that somebody started by hand, or a re-run: whoever started it is
   watching it. A health check started by hand still writes to the issue.
