@@ -14,8 +14,9 @@ It runs from `main`, so the change must be merged first.
    share one queue with room for a single waiting run: a run that queues behind yours, or a
    scheduled one (`os-patch` Sunday 03:00 UTC, `maintenance` on the 1st 04:00 UTC), replaces
    a waiting run. The replaced run stays in the list as `cancelled`, and nobody is told. So
-   do not dispatch while something runs, and not shortly before a scheduled run. For disruptive playbooks (`os-patch`,
-   `k8s-upgrade`) the last `Health check` must be green, unless this run is the fix.
+   do not dispatch while something runs, and not shortly before a scheduled run. For
+   disruptive playbooks (`os-patch`, `k8s-upgrade`) the last `Health check` must be green,
+   unless this run is the fix.
 2. Dispatch:
    ```bash
    gh workflow run ansible.yml -f playbook=<site|platform|os-patch|k8s-upgrade> [-f limit=<hosts>] [-f check=true]
