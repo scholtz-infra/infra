@@ -40,7 +40,11 @@ approve it yourself.
 3. Versions: list open Renovate PRs (`gh pr list --author app/renovate`). Per PR read the
    release notes and report them to the owner. Only the updates the owner agrees to are
    reviewed and merged (AGENTS.md rule 1) and rolled out, in this order, one at a time with
-   a health check in between: Cilium, cert-manager, Longhorn (`platform`), then Kubernetes (`k8s-upgrade` skill).
+   a health check in between: Cilium, cert-manager, Longhorn, then the other releases of
+   `platform/releases.yml` (monitoring, Headlamp, Helm, local-path-provisioner), then Vault
+   and last the Vault Secrets Operator (all `platform`), then Kubernetes (`k8s-upgrade`
+   skill). Updates of Ansible and of GitHub Actions come first of all: they change the tool
+   that rolls out the rest (AGENTS.md rule 1, "Renovate").
    Compare `kubernetes_version` with `https://dl.k8s.io/release/stable.txt`; a minor release is
    supported for about a year, do not fall more than one minor behind.
 4. Capacity, from the health artifact: filesystems over 70%, etcd database growth month over
