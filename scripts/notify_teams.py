@@ -104,7 +104,11 @@ def normalise(problem):
     # counters of scripts/node_health.py, after the "**host**: disk ...: " the report puts in
     # front: "12 reallocated sectors (attribute 5)", "NVMe media errors: 12"
     problem = re.sub(r"(?:(?<=: )|^)\d+(?= [a-z -]+ \(attribute \d+\)$)", "N", problem)
-    return re.sub(r"(?<=: )\d+$", "N", problem)
+    problem = re.sub(r"(?<=: )\d+$", "N", problem)
+    # a degraded array is one problem from the failure to the end of the rebuild, whatever its
+    # members and state look like on the way; an unhealthy pod is one problem in every phase
+    problem = re.sub(r"(RAID \S+ is DEGRADED).*$", r"\1", problem)
+    return re.sub(r"^(pod \S+ is unhealthy) \(.*\)$", r"\1", problem)
 
 
 def items_of(problems):
@@ -127,7 +131,7 @@ def should_notify(current, last_marker, today):
         # keep what was announced before: a problem that comes back is not news
         return True, "changed", sorted(announced | set(current))
     if age >= REMIND_AFTER_DAYS:
-        return True, "reminder", current
+        return True, "reminder", sorted(announced)
     return False, "unchanged", sorted(announced)
 
 
@@ -143,14 +147,19 @@ def broken_message(issue_url, run_url):
     return card("Infrastructure health check is not working", text, steps, [("Open the run", run_url), ("Open the issue", issue_url)])
 
 
-def health_message(problems, reason, issue_url, run_url):
+def health_message(problems, reason, issue_url, run_url, announced=()):
+    """announced: the items told before; with reason 'changed' the others are listed first."""
     count = len(problems)
     title = {
         "new": f"Infrastructure health check: {count} problem{'s' if count != 1 else ''}",
         "changed": f"Infrastructure health check: new problem ({count} open now)",
         "reminder": f"Infrastructure health check: still {count} open problem{'s' if count != 1 else ''}",
     }[reason]
-    shown = [f"- {problem}" for problem in problems[:MAX_PROBLEMS_SHOWN]]
+    ordered = list(problems)
+    if reason == "changed":
+        fresh = [problem for problem in problems if items_of([problem])[0] not in announced]
+        ordered = [f"NEW: {problem}" for problem in fresh] + [problem for problem in problems if problem not in fresh]
+    shown = [f"- {problem}" for problem in ordered[:MAX_PROBLEMS_SHOWN]]
     if count > MAX_PROBLEMS_SHOWN:
         shown.append(f"- and {count - MAX_PROBLEMS_SHOWN} more, see the issue")
     steps = [
@@ -196,7 +205,7 @@ def main():
         return 1 if args.require_delivery and not delivered else 0
 
     try:
-        with open(args.report, encoding="utf-8") as handle:
+        with open(args.report, encoding="utf-8", errors="replace") as handle:
             problems = problems_of(handle.read())
     except OSError:
         problems = []
@@ -208,7 +217,9 @@ def main():
     delivered = False
     if send_it:
         if problems:
-            delivered = post(health_message(problems, reason, args.issue_url, args.run_url))
+            match = MARKER.search(args.last_marker or "")
+            announced = set(match.group(1).split(",")) if match else set()
+            delivered = post(health_message(problems, reason, args.issue_url, args.run_url, announced))
         else:
             delivered = post(broken_message(args.issue_url, args.run_url))
     print(f"notified={'true' if delivered else 'false'}")

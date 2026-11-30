@@ -39,6 +39,14 @@ def cluster_problems(nodes, pods_text):
     return problems
 
 
+def api_problems(nodes, cluster_exists):
+    """A run without the node list has no cluster part: on a server that runs etcd that is a
+    problem of its own, not a healthy cluster."""
+    if nodes is None and cluster_exists:
+        return ["the Kubernetes API did not answer: nodes and pods could not be checked"]
+    return []
+
+
 def vault_problems(status, pods_text):
     """status: parsed `vault status -format=json`, or None when it could not be read."""
     installed = any(line.split()[:2] == ["vault", "vault-0"] for line in pods_text.splitlines())
@@ -60,6 +68,7 @@ def main():
     hosts = sorted(inventory.get("_meta", {}).get("hostvars", {}))
     problems = []
     rows = []
+    cluster_exists = False  # a server runs etcd: there is a cluster whose API should answer
 
     for host in hosts:
         data = load_json(os.path.join(health_dir, f"node-{host}.json"))
@@ -78,6 +87,7 @@ def main():
         etcd = data.get("etcd")
         etcd_text = "-"
         if etcd:
+            cluster_exists = True
             local = max((m["db_size_mb"] for m in etcd["members"]), default=0)
             age = etcd["snapshot_age_hours"]
             etcd_text = f"{len(etcd['members'])} members, {local} MB, snapshot {'none' if age is None else f'{age:.0f}h ago'}"
@@ -93,6 +103,7 @@ def main():
             pods_text = handle.read()
     except OSError:
         pods_text = ""
+    problems += api_problems(nodes, cluster_exists)
     problems += cluster_problems(nodes, pods_text)
     vault = load_json(os.path.join(health_dir, "vault.json"))
     problems += vault_problems(vault, pods_text)

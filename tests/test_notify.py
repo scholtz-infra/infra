@@ -68,6 +68,14 @@ class NotifyTest(unittest.TestCase):
                 "**s-01-de**: disk /dev/sda (S123ABC): 14 reallocated sectors (attribute 5)",
             ),
             ("**s-01-de**: disk /dev/nvme0 (X1): NVMe media errors: 12", "**s-01-de**: disk /dev/nvme0 (X1): NVMe media errors: 13"),
+            (
+                "**s-01-de**: RAID md1 is DEGRADED [U_] members: sda2[0] sdb2[1](F)",
+                "**s-01-de**: RAID md1 is DEGRADED [_U] members: sdb2[2] sda2[0]",
+            ),
+            (
+                "pod shop/web-0 is unhealthy (phase Pending, containers ready: n/a)",
+                "pod shop/web-0 is unhealthy (phase Running, containers ready: false)",
+            ),
         ]
         for first, second in same:
             self.assertEqual(notify_teams.normalise(first), notify_teams.normalise(second), first)
@@ -79,9 +87,9 @@ class NotifyTest(unittest.TestCase):
         ]
         for first, second in different:
             self.assertNotEqual(notify_teams.normalise(first), notify_teams.normalise(second), first)
-        self.assertEqual(notify_teams.normalise("pod db/pg-redis is unhealthy (phase Pending)"), "pod db/pg-redis is unhealthy (phase Pending)")
+        self.assertEqual(notify_teams.normalise("pod db/pg-redis is unhealthy (phase Pending)"), "pod db/pg-redis is unhealthy")
         self.assertEqual(
-            notify_teams.normalise("pod monitoring/node-exporter-abcde is unhealthy (x)"), "pod monitoring/node-exporter-abcde is unhealthy (x)"
+            notify_teams.normalise("pod monitoring/node-exporter-abcde is unhealthy (x)"), "pod monitoring/node-exporter-abcde is unhealthy"
         )
 
     def test_a_marker_that_is_not_ours_counts_as_no_marker(self):
@@ -114,7 +122,7 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(notify_teams.should_notify(both, marker, week), (True, "reminder", both))
         # one problem solved: progress, no message; it coming back later is not news either
         self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, DAY), (False, "unchanged", both))
-        self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, week), (True, "reminder", ["aaaaaaaa"]))
+        self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, week), (True, "reminder", both))
         # a problem that was not announced yet
         self.assertEqual(
             notify_teams.should_notify(["aaaaaaaa", "cccccccc"], marker, DAY), (True, "changed", ["aaaaaaaa", "bbbbbbbb", "cccccccc"])
@@ -166,6 +174,14 @@ class NotifyTest(unittest.TestCase):
         self.assertIn("11 problems", body[0]["text"])
         self.assertEqual(len(body[1]["text"].splitlines()), 9)
         self.assertIn("and 3 more", body[1]["text"])
+
+    def test_a_new_problem_is_listed_first_and_marked(self):
+        problems = [f"problem {number}" for number in range(10)]
+        announced = set(notify_teams.items_of(problems[:9]))
+        message = notify_teams.health_message(problems, "changed", "https://example.org/i", "https://example.org/r", announced)
+        lines = message["attachments"][0]["content"]["body"][1]["text"].splitlines()
+        self.assertEqual(lines[0], "- NEW: problem 9")
+        self.assertEqual(lines[1], "- problem 0")
 
     def test_without_the_secret_nothing_is_sent(self):
         saved = os.environ.pop("TEAMS_WEBHOOK_URL", None)

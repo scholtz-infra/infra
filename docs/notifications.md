@@ -8,7 +8,7 @@ happened and, numbered, what to do. The address is the repository secret `TEAMS_
 
 | What happened | Sent by | How often |
 |---|---|---|
-| The health check found problems | `Health check` workflow | once when they appear, again when a problem appears that was not announced yet, and one reminder a week while any stay open |
+| The **scheduled** health check found problems | `Health check` workflow | once when they appear, again when a problem appears that was not announced yet, and one reminder a week while any stay open |
 | A **scheduled** `os-patch` or `maintenance` run failed or ran into its time limit | `Run playbook` workflow | once per failed run |
 | The scheduled health check could not do its work (no report) | `Health check` workflow | once a day while it lasts |
 | The agent cannot go on without the owner (a decision, an approval, something only the owner can do) | the agent, with the `Notify owner` workflow | once per task, at the point where it stops |
@@ -16,12 +16,13 @@ happened and, numbered, what to do. The address is the repository secret `TEAMS_
 ## When no message is sent
 
 - A health check that fails with the same problems as before, or with fewer. "The same"
-  ignores what changes by itself: the generated part of a pod name, temperatures,
-  percentages, counts.
+  ignores what changes by itself: the generated part of a pod name, the phase of a pod, the
+  members of a degraded array during its rebuild, temperatures, percentages, counts.
 - A scheduled run that GitHub cancelled while it was still waiting in the queue: no step of it
   runs, so nothing can send a message (known gap).
 - A healthy check, a successful run, a merged pull request, progress of any kind.
-- A failed run that somebody started by hand: whoever started it is watching it.
+- A run or a health check that somebody started by hand, or a re-run: whoever started it is
+  watching it. A health check started by hand still writes to the issue.
 - Anything the agent can solve itself within what was agreed.
 
 A message is a request for the owner's time. When in doubt, do not send one; put it in the
