@@ -1,5 +1,7 @@
 # Read-only daily check of disks (SMART, RAID), OS updates, certificates and cluster state.
-# Problems are reported in the issue labelled "health-alert".
+# Problems are reported in the issue labelled "health-alert". The owner gets a Teams message
+# when the problems are new or changed, and one reminder a week (docs/notifications.md); the
+# issue is closed by the first healthy run.
 name: Health check
 
 on:
@@ -43,15 +45,61 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Raise or update the alert issue
+        id: alert
         if: steps.report.outputs.status != '0'
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: |
           gh label create health-alert --color B60205 --description "Raised by the health check" --force
           printf '\n[Workflow run](%s/%s/actions/runs/%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> report.md
           issue=$(gh issue list --label health-alert --state open --json number --jq '.[0].number // empty')
+          last_marker=""
           if [ -n "$issue" ]; then
-            gh issue comment "$issue" --body-file report.md
+            # The marker of the last Teams message, stored in the issue by an earlier run. The
+            # issue is public: only what this workflow wrote itself counts.
+            last_marker=$(gh issue view "$issue" --json comments \
+              --jq '[.comments[] | select(.author.login == "github-actions") | .body] | join("\n")' \
+              | grep -o '<!-- health-notify [^>]*-->' | tail -n 1 || true)
+            issue_url=$(gh issue view "$issue" --json url --jq .url)
           else
-            gh issue create --title "Infrastructure health problem" --label health-alert --body-file report.md
+            issue_url=$(gh issue create --title "Infrastructure health problem" --label health-alert --body-file report.md)
+          fi
+          # A check somebody started by hand, or a re-run, is watched by whoever started it:
+          # only the scheduled check tells the owner (docs/notifications.md). The message goes
+          # out before its marker is stored: if storing fails, it is sent again the next day.
+          : > notify.out
+          notify_failed=0
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
+            python3 scripts/notify_teams.py health report.md --issue-url "$issue_url" --last-marker "$last_marker" \
+              --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > notify.out || notify_failed=1
+            cat notify.out
+          fi
+          marker=$(sed -n 's/^marker=//p' notify.out)
+          # a message that was due but did not get through is said where people look
+          if grep -q '^decision=\(new\|changed\|reminder\)$' notify.out && grep -q '^notified=false$' notify.out; then
+            undelivered="The Teams message to the owner could not be delivered (docs/notifications.md)."
+            if [ -n "$issue" ]; then
+              printf '\n%s\n' "$undelivered" >> report.md
+            else
+              gh issue comment "$issue_url" --body "$undelivered"
+            fi
+          fi
+          if [ -n "$issue" ]; then
+            [ -n "$marker" ] && printf '\n%s\n' "$marker" >> report.md
+            gh issue comment "$issue" --body-file report.md
+          elif [ -n "$marker" ]; then
+            gh issue comment "$issue_url" --body "Teams message sent to the owner. $marker"
+          fi
+          # the issue has the report; the step below sends a plain message instead
+          if [ "$notify_failed" = "1" ]; then echo "::error::the Teams notification failed"; exit 1; fi
+      # A run that could not see an existing cluster is not healthy: the report says so itself
+      # (scripts/health_report.py, api_problems).
+      - name: Close the alert issue after a healthy run
+        if: steps.report.outputs.status == '0'
+        run: |
+          issue=$(gh issue list --label health-alert --state open --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Healthy again: [run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           fi
       - uses: actions/upload-artifact@v7
         if: always()
@@ -64,3 +112,33 @@ jobs:
       - name: Fail when problems were found
         if: steps.report.outputs.status != '0'
         run: exit 1
+      # The scheduled check died before it could report (setup, collection, timeout), or the
+      # alert step died before it reached the Teams message: nothing above has told anybody.
+      - name: Tell the owner when the scheduled check itself failed
+        if: >-
+          (failure() || cancelled()) && github.event_name == 'schedule' && github.run_attempt == '1'
+          && (steps.report.outcome != 'success' || steps.alert.outcome == 'failure' || steps.alert.outcome == 'cancelled')
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          REPORT_OUTCOME: ${{ steps.report.outcome }}
+        run: |
+          # the alert step got as far as its own decision about a message: leave it at that
+          if grep -q '^notified=' notify.out 2>/dev/null; then exit 0; fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$REPORT_OUTCOME" = "success" ]; then
+            python3 scripts/notify_teams.py send \
+              --title "Infrastructure health check found problems but could not report them" \
+              --text "The daily health check found problems. Writing them to the alert issue or sending the usual message failed." \
+              --step "Open the run: its summary lists the problems. A failing disk or a degraded RAID should not wait." \
+              --step "To have it handled: open Claude Code in the infra repository and say \"the health check could not report, look at the last run\"." \
+              --step "This message comes once a day until the check can report again." \
+              --link "Open the run=$run_url"
+          else
+            python3 scripts/notify_teams.py send \
+              --title "Infrastructure health check is not working" \
+              --text "The daily health check stopped before it wrote a report, so the state of the servers and the cluster is unknown." \
+              --step "Open the run: the failed step shows why." \
+              --step "To have it handled: open Claude Code in the infra repository and say \"the health check itself fails, fix it\"." \
+              --step "This message comes once a day until the check runs again." \
+              --link "Open the run=$run_url"
+          fi

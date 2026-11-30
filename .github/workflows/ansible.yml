@@ -107,6 +107,22 @@ jobs:
             fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # A run somebody started is watched by whoever started it. A scheduled run has no
+      # watcher: the owner hears about its failure, also when it hangs until the time limit
+      # (docs/notifications.md). A re-run of it is started and watched by somebody.
+      - name: Tell the owner when a scheduled run failed
+        if: (failure() || cancelled()) && github.event_name == 'schedule' && github.run_attempt == '1'
+        env:
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          python3 scripts/notify_teams.py send \
+            --title "Scheduled ${PLAYBOOK} run failed" \
+            --text "The scheduled ${PLAYBOOK} run on the servers did not finish. Nodes may be left cordoned or half updated." \
+            --step "Open the run: the summary shows the failed task." \
+            --step "To have it handled: open Claude Code in the infra repository and say \"the scheduled ${PLAYBOOK} run failed, fix it\"." \
+            --step "Nothing is repeated by itself before the next scheduled run." \
+            --link "Open the run=$run_url"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

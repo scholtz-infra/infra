@@ -35,6 +35,7 @@ explicit go-ahead. Wiping the wrong disk destroys the server.
    ```
 6. Watch the rebuild (`cat /proc/mdstat`); the health check shows the recovery percentage and
    stays red until every array is `[UU]`.
-7. Uncordon the node, run the health check, close the `health-alert` issue with a summary.
+7. Uncordon the node and run the health check. The first healthy run closes the `health-alert`
+   issue by itself; add a comment with the summary.
 
 Reference: Hetzner docs "Exchange of hard disks in a software RAID".

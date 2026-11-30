@@ -21,6 +21,7 @@ merged pull requests (with the review findings left open, in their comments) and
 | OS patching, Kubernetes upgrades | Ansible, rolling, one node at a time | `playbooks/os-patch.yml`, `playbooks/k8s-upgrade.yml` |
 | etcd snapshots and defragmentation, certificate renewal, housekeeping | systemd timer on the nodes, monthly playbook | `roles/etcd`, `playbooks/maintenance.yml` |
 | Health (SMART, RAID, updates, certificates, etcd, nodes, pods, Vault seal state) | Daily workflow, opens an issue | `playbooks/health.yml`, `scripts/` |
+| Messages to the owner in Teams, only when the owner is needed | Workflows and the agent | `scripts/notify_teams.py`, `.github/workflows/notify.yml`, `docs/notifications.md` |
 
 Applications are deployed in one of two ways: by GitHub Actions in their own repository into the
 namespace granted in `platform/tenants.yml`, or from the private `config` repository
@@ -86,7 +87,7 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 - **Infrastructure secrets** are GitHub repository secrets of this repo, by the owner's choice not split per
   environment (`SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `SSH_PORT`, `NODE_IPS`,
   `K8S_API_PORT`, `CLOUDFLARE_API_TOKEN`, `VAULT_UNSEAL_KEY`, `VAULT_ROOT_TOKEN`,
-  `VAULT_ADMIN_PASSWORD`; list and formats in `docs/secrets.md`). Never commit a secret, never print one in a workflow log (`no_log: true`
+  `VAULT_ADMIN_PASSWORD`, `TEAMS_WEBHOOK_URL`; list and formats in `docs/secrets.md`). Never commit a secret, never print one in a workflow log (`no_log: true`
   in Ansible).
 - **Application secrets** live in HashiCorp Vault (`docs/vault.md`), in `kv/<namespace>/<name>`,
   and nowhere else: not in a repository (this one is public), not in a ConfigMap, not in a
@@ -187,7 +188,15 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 7. **Latest versions, deliberately.** Keep Ubuntu packages, Kubernetes and platform charts
    current, but Kubernetes moves one minor version at a time, and a version bump is only done
    when the health check is green.
-8. Before pushing: `yamllint .`, `ansible-lint`, `ansible-playbook --syntax-check`, and
+8. **Tell the owner in Teams when the owner is needed, and only then** (`docs/notifications.md`).
+   The workflows do it for new or changed health problems and for failed scheduled runs. The
+   agent does it with `gh workflow run notify.yml` at the point where a task stops for the
+   owner (a decision, an approval, a blocked step from rule 4) and the owner is not in the
+   conversation: one message per task, saying what happened and, as numbered steps, what the
+   owner has to do, with one link. Never for progress, success, or something the agent can
+   solve itself. The text is public in the run log: nothing about the owner's applications,
+   no server address, port or secret.
+9. Before pushing: `yamllint .`, `ansible-lint`, `ansible-playbook --syntax-check`, and
    `python3 -m unittest discover tests` must pass (the `Lint` workflow runs the same).
 
 ## Workflows
@@ -196,7 +205,8 @@ workflows: every pipeline is here. A secret belongs in neither repository.
 |---|---|---|---|
 | `Lint` (`lint.yml`) | PR, push to main | none | yamllint, ansible-lint, syntax check, unit tests |
 | `Run playbook` (`ansible.yml`) | manual; weekly schedule runs `os-patch`, monthly `maintenance` | `production` | `site`, `platform`, `os-patch`, `k8s-upgrade`, `maintenance`, `storage`, `vault-import`, `apps` |
-| `Health check` (`health.yml`) | daily 05:17 UTC, manual | none (no approval) | read-only report; opens/updates the `health-alert` issue |
+| `Health check` (`health.yml`) | daily 05:17 UTC, manual | none (no approval) | read-only report; opens/updates the `health-alert` issue, closes it after a healthy run, tells the owner about new or changed problems |
+| `Notify owner` (`notify.yml`) | manual (the agent) | none | one Teams message to the owner (rule 8) |
 
 Playbooks:
 
@@ -225,7 +235,9 @@ Playbooks:
   `production` environment has no required reviewer, so runs, including the scheduled ones,
   start without waiting. The owner can add themselves as reviewer there at any time to get a
   click-to-approve step back.
-- **Problems**: the daily health check comments on the open `health-alert` issue.
+- **Problems**: the daily health check comments on the open `health-alert` issue and closes it
+  after a healthy run. The owner gets a Teams message for new or changed problems and for a
+  failed scheduled run (`docs/notifications.md`).
 - The agent reports in the conversation what it dispatched, the run URL and the result.
 
 ## Common tasks (skills in `.claude/skills/`)
