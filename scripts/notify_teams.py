@@ -7,6 +7,7 @@ and the address is never printed.
 
 Usage:
   notify_teams.py send --title T --text X [--step S]... [--link "Label=https://..."]...
+                       [--require-delivery]   (exit 1 when the message did not get through)
   notify_teams.py health <report.md> --issue-url URL --run-url URL [--last-marker M] [--today D]
 
 `health` decides by itself whether the owner hears about a failed health check: only when the
@@ -17,6 +18,7 @@ marker in the alert issue and passes the latest one back as --last-marker on the
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -57,16 +59,20 @@ def post(payload):
     if not url:
         print("::notice::TEAMS_WEBHOOK_URL is not set: no Teams message sent")
         return False
-    request = urllib.request.Request(
-        url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST"
-    )
+    if not url.startswith("https://"):
+        print("::warning::TEAMS_WEBHOOK_URL is not an https address: no Teams message sent")
+        return False
     try:
+        request = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST"
+        )
         with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310: https address from a secret
             print(f"Teams message sent (HTTP {response.status})")
             return True
     except urllib.error.HTTPError as error:
         print(f"::warning::Teams message was not accepted (HTTP {error.code})")
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    # only the kind of error: its text can hold the address
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         print(f"::warning::Teams message could not be sent ({type(error).__name__})")
     return False
 
@@ -85,10 +91,17 @@ def problems_of(report):
 
 def normalise(problem):
     """Drops what changes from run to run without the problem changing: the generated part of a
-    pod name (the pod is recreated) and measured values (a number with a unit). Names of
-    servers, disks and pods keep their numbers."""
-    problem = re.sub(r"(pod \S+?)(-[a-z0-9]{6,10})?-[a-z0-9]{5}(?= )", r"\1", problem)
-    return re.sub(r"\d+(\.\d+)?(?= ?(°C|%|[kMGT]i?B\b|(days?|hours?|minutes?|updates?|packages?|sectors?|errors?)\b))", "N", problem)
+    pod name (the pod is recreated) and measured values. Names of servers, disks and pods keep
+    their numbers."""
+    # Kubernetes builds these suffixes from an alphabet without vowels, so that a real word at
+    # the end of a name (etcd-node1, pg-redis) is not taken for one.
+    generated = "bcdfghjklmnpqrstvwxz2456789"
+    problem = re.sub(rf"^(pod \S+?)(-[{generated}]{{6,10}})?-[{generated}]{{5}}(?= )", r"\1", problem)
+    # a number with a unit behind it: 61°C, 91% full, 14 updates, 20 days, 72 MB
+    problem = re.sub(r"\d+(\.\d+)?(?= ?(°C|%|[kMGT]i?B\b|(days?|hours?|minutes?|updates?|packages?)\b))", "N", problem)
+    # counters of scripts/node_health.py: "12 reallocated sectors (attribute 5)", "NVMe media errors: 12"
+    problem = re.sub(r"^\d+(?= .* \(attribute \d+\)$)", "N", problem)
+    return re.sub(r"(?<=: )\d+$", "N", problem)
 
 
 def fingerprint(problems):
@@ -103,10 +116,26 @@ def should_notify(current, last_marker, today):
         return True, "new"
     if match.group(1) != current:
         return True, "changed"
-    age = (today - datetime.date.fromisoformat(match.group(2))).days
-    if age >= REMIND_AFTER_DAYS:
+    try:
+        age = (today - datetime.date.fromisoformat(match.group(2))).days
+    except ValueError:
+        return True, "new"
+    # a date in the future is not ours either
+    if age >= REMIND_AFTER_DAYS or age < 0:
         return True, "reminder"
     return False, "unchanged"
+
+
+def broken_message(issue_url, run_url):
+    """The health check failed without naming a problem: it could not do its work."""
+    steps = [
+        "Open the run: the failed step shows why no report was written.",
+        'To have it handled: open Claude Code in the infra repository and say "the health check itself fails, fix it".',
+        "Until it is fixed nobody watches disks, RAID, certificates and the cluster. "
+        "Nothing else is sent while it stays like this, except one reminder a week.",
+    ]
+    text = "The daily health check failed without a report, so the state of the servers and the cluster is unknown."
+    return card("Infrastructure health check is not working", text, steps, [("Open the run", run_url), ("Open the issue", issue_url)])
 
 
 def health_message(problems, reason, issue_url, run_url):
@@ -147,6 +176,7 @@ def main():
     send.add_argument("--text", required=True)
     send.add_argument("--step", action="append", default=[])
     send.add_argument("--link", action="append", default=[])
+    send.add_argument("--require-delivery", action="store_true")
     health = commands.add_parser("health")
     health.add_argument("report")
     health.add_argument("--issue-url", required=True)
@@ -157,19 +187,21 @@ def main():
 
     if args.command == "send":
         steps = [step.strip() for step in args.step if step.strip()]
-        post(card(args.title.strip(), args.text.strip(), steps, parse_links(args.link)))
-        return 0
+        delivered = post(card(args.title.strip(), args.text.strip(), steps, parse_links(args.link)))
+        return 1 if args.require_delivery and not delivered else 0
 
-    with open(args.report, encoding="utf-8") as handle:
-        problems = problems_of(handle.read())
-    if not problems:
-        print("notified=false")
-        return 0
+    try:
+        with open(args.report, encoding="utf-8") as handle:
+            problems = problems_of(handle.read())
+    except OSError:
+        problems = []
     today = datetime.date.fromisoformat(args.today) if args.today else datetime.datetime.now(datetime.timezone.utc).date()
-    current = fingerprint(problems)
+    # no problem lines although the check failed: the check itself is broken
+    current = fingerprint(problems) if problems else "0" * 12
     send_it, reason = should_notify(current, args.last_marker, today)
     print(f"decision={reason}")
-    if send_it and post(health_message(problems, reason, args.issue_url, args.run_url)):
+    message = health_message(problems, reason, args.issue_url, args.run_url) if problems else broken_message(args.issue_url, args.run_url)
+    if send_it and post(message):
         print("notified=true")
         print(f"marker=<!-- health-notify fp={current} at={today.isoformat()} -->")
     else:

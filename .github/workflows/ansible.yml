@@ -108,9 +108,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       # A run somebody started is watched by whoever started it. A scheduled run has no
-      # watcher: the owner hears about its failure (docs/notifications.md).
+      # watcher: the owner hears about its failure, also when it hangs until the time limit
+      # (docs/notifications.md).
       - name: Tell the owner when a scheduled run failed
-        if: failure() && github.event_name == 'schedule'
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
         env:
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: |

@@ -43,7 +43,9 @@ jobs:
           LINK: ${{ inputs.link }}
         run: |
           args=(--title "$TITLE" --text "$TEXT")
-          IFS='|' read -r -a steps <<< "$STEPS"
+          # one step per "|" or per line
+          mapfile -t steps < <(printf '%s\n' "$STEPS" | tr '|' '\n')
           for step in "${steps[@]}"; do args+=(--step "$step"); done
-          [ -n "$LINK" ] && args+=(--link "Open=$LINK")
-          python3 scripts/notify_teams.py send "${args[@]}"
+          if [ -n "$LINK" ]; then args+=(--link "Open=$LINK"); fi
+          # a green run means the owner has the message
+          python3 scripts/notify_teams.py send --require-delivery "${args[@]}"

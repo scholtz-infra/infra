@@ -49,6 +49,49 @@ class NotifyTest(unittest.TestCase):
             notify_teams.normalise("s-01-de: /dev/sda failing"), notify_teams.normalise("s-02-de: /dev/sda failing")
         )
 
+    def test_real_problem_texts_of_the_health_scripts(self):
+        same = [
+            ("12 reallocated sectors (attribute 5)", "14 reallocated sectors (attribute 5)"),
+            ("NVMe media errors: 12", "NVMe media errors: 13"),
+            ("NVMe critical warning flags: 4", "NVMe critical warning flags: 5"),
+            ("NVMe wear at 91% of rated life", "NVMe wear at 92% of rated life"),
+            ("newest local etcd snapshot is 30 hours old", "newest local etcd snapshot is 54 hours old"),
+            ("filesystem / is 91% full", "filesystem / is 93% full"),
+            ("certificate /etc/kubernetes/pki/apiserver.crt expires in 20 days", "certificate /etc/kubernetes/pki/apiserver.crt expires in 19 days"),
+            ("pod kube-system/cilium-hkmjf is unhealthy (phase Running)", "pod kube-system/cilium-x7k2p is unhealthy (phase Running)"),
+        ]
+        for first, second in same:
+            self.assertEqual(notify_teams.normalise(first), notify_teams.normalise(second), first)
+        different = [
+            ("12 reallocated sectors (attribute 5)", "12 pending sectors (attribute 197)"),
+            ("pod kube-system/etcd-node1 is unhealthy (phase Running)", "pod kube-system/etcd-node2 is unhealthy (phase Running)"),
+            ("RAID md1 is DEGRADED [U_] members: sda1", "RAID md2 is DEGRADED [U_] members: sda1"),
+            ("node s-01-de is not Ready", "node s-02-de is not Ready"),
+        ]
+        for first, second in different:
+            self.assertNotEqual(notify_teams.normalise(first), notify_teams.normalise(second), first)
+        self.assertEqual(notify_teams.normalise("pod db/pg-redis is unhealthy (phase Pending)"), "pod db/pg-redis is unhealthy (phase Pending)")
+        self.assertEqual(
+            notify_teams.normalise("pod monitoring/node-exporter-abcde is unhealthy (x)"), "pod monitoring/node-exporter-abcde is unhealthy (x)"
+        )
+
+    def test_a_marker_that_is_not_ours_counts_as_no_marker(self):
+        self.assertEqual(notify_teams.should_notify("abc123abc123", "<!-- health-notify fp=abc123abc123 at=2026-99-99 -->", DAY)[0], True)
+        self.assertEqual(notify_teams.should_notify("abc123abc123", "<!-- health-notify fp=abc123abc123 at=2099-01-01 -->", DAY)[0], True)
+        self.assertEqual(notify_teams.should_notify("abc123abc123", "<!-- health-notify fp=zz at=x -->", DAY), (True, "new"))
+
+    def test_a_bad_address_is_reported_without_its_text(self):
+        saved = os.environ.get("TEAMS_WEBHOOK_URL")
+        try:
+            for bad in ("ftp://example.org/x?sig=SECRETSIG", "https://exa mple.org/x?sig=SECRETSIG\nmore", "https://[bad/x?sig=SECRETSIG"):
+                os.environ["TEAMS_WEBHOOK_URL"] = bad
+                self.assertFalse(notify_teams.post({"type": "message"}))
+        finally:
+            if saved is None:
+                os.environ.pop("TEAMS_WEBHOOK_URL", None)
+            else:
+                os.environ["TEAMS_WEBHOOK_URL"] = saved
+
     def test_only_new_changed_or_week_old_problems_are_announced(self):
         marker = "<!-- health-notify fp=abc123abc123 at=2026-11-30 -->"
         self.assertEqual(notify_teams.should_notify("abc123abc123", "", DAY), (True, "new"))

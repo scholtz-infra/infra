@@ -9,7 +9,8 @@ happened and, numbered, what to do. The address is the repository secret `TEAMS_
 | What happened | Sent by | How often |
 |---|---|---|
 | The health check found problems | `Health check` workflow | once when they appear, again when the list of problems changes, and one reminder a week while it stays the same |
-| A **scheduled** `os-patch` or `maintenance` run failed | `Run playbook` workflow | once per failed run |
+| A **scheduled** `os-patch` or `maintenance` run failed or ran into its time limit | `Run playbook` workflow | once per failed run |
+| The scheduled health check could not do its work (no report) | `Health check` workflow | once a day while it lasts |
 | The agent cannot go on without the owner (a decision, an approval, something only the owner can do) | the agent, with the `Notify owner` workflow | once per task, at the point where it stops |
 
 ## When no message is sent
@@ -27,8 +28,9 @@ report at the end of the task instead.
 
 The first failing run opens the issue labelled `health-alert`; every further failing run adds
 its report as a comment. A comment that ends with `<!-- health-notify fp=... at=... -->` marks
-a run that sent a Teams message: the next run compares its problems with that marker. The first
-healthy run closes the issue. A problem that comes back later opens a new issue and is
+a run that sent a Teams message: the next run compares its problems with that marker. Only
+markers in comments of the workflow itself count (the issue is public). The first healthy run
+that saw the cluster closes the issue. A problem that comes back later opens a new issue and is
 announced again.
 
 ## Sending a message as the agent
@@ -56,4 +58,4 @@ Rules for the text:
 Create a new Teams workflow ("Post to a chat or channel when a webhook request is received"),
 copy its address and store it: `gh secret set TEAMS_WEBHOOK_URL`. The workflow must accept an
 Adaptive Card in the `attachments` of the request. To test, send one message with
-`Notify owner`.
+`Notify owner`: its run is green only when Teams accepted the message.
