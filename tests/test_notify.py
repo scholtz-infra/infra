@@ -1,8 +1,12 @@
 """Run with: python3 -m unittest discover tests"""
+import contextlib
 import datetime
+import io
 import os
 import sys
+import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import notify_teams  # noqa: E402  pylint: disable=wrong-import-position
@@ -28,14 +32,13 @@ class NotifyTest(unittest.TestCase):
         self.assertTrue(problems[0].startswith("pod shop/web-deployment-"))
         self.assertEqual(notify_teams.problems_of("**All healthy**\n\n- x\n"), [])
 
-    def test_fingerprint_ignores_recreated_pods_and_changing_numbers(self):
-        first = notify_teams.fingerprint(notify_teams.problems_of(REPORT))
+    def test_items_ignore_recreated_pods_and_changing_numbers(self):
+        first = notify_teams.items_of(notify_teams.problems_of(REPORT))
+        self.assertEqual(len(first), 2)
         again = REPORT.replace("7d9bbfb96d-28z7x", "5c47ddc598-8ffpd").replace("61°C", "63°C")
-        self.assertEqual(first, notify_teams.fingerprint(notify_teams.problems_of(again)))
+        self.assertEqual(first, notify_teams.items_of(notify_teams.problems_of(again)))
         other = REPORT.replace("shop/web-deployment", "shop/api-deployment")
-        self.assertNotEqual(first, notify_teams.fingerprint(notify_teams.problems_of(other)))
-        fewer = REPORT.replace("- node1: /dev/sda temperature 61°C\n", "")
-        self.assertNotEqual(first, notify_teams.fingerprint(notify_teams.problems_of(fewer)))
+        self.assertNotEqual(first, notify_teams.items_of(notify_teams.problems_of(other)))
 
     def test_names_keep_their_numbers_measured_values_do_not(self):
         one = notify_teams.normalise("pod vault/vault-0 is unhealthy (phase Pending)")
@@ -59,6 +62,12 @@ class NotifyTest(unittest.TestCase):
             ("filesystem / is 91% full", "filesystem / is 93% full"),
             ("certificate /etc/kubernetes/pki/apiserver.crt expires in 20 days", "certificate /etc/kubernetes/pki/apiserver.crt expires in 19 days"),
             ("pod kube-system/cilium-hkmjf is unhealthy (phase Running)", "pod kube-system/cilium-x7k2p is unhealthy (phase Running)"),
+            ("pod shop/backup-29384756-x7k2p is unhealthy (phase Failed)", "pod shop/backup-29456789-bcdfg is unhealthy (phase Failed)"),
+            (
+                "**s-01-de**: disk /dev/sda (S123ABC): 12 reallocated sectors (attribute 5)",
+                "**s-01-de**: disk /dev/sda (S123ABC): 14 reallocated sectors (attribute 5)",
+            ),
+            ("**s-01-de**: disk /dev/nvme0 (X1): NVMe media errors: 12", "**s-01-de**: disk /dev/nvme0 (X1): NVMe media errors: 13"),
         ]
         for first, second in same:
             self.assertEqual(notify_teams.normalise(first), notify_teams.normalise(second), first)
@@ -76,33 +85,71 @@ class NotifyTest(unittest.TestCase):
         )
 
     def test_a_marker_that_is_not_ours_counts_as_no_marker(self):
-        self.assertEqual(notify_teams.should_notify("abc123abc123", "<!-- health-notify fp=abc123abc123 at=2026-99-99 -->", DAY)[0], True)
-        self.assertEqual(notify_teams.should_notify("abc123abc123", "<!-- health-notify fp=abc123abc123 at=2099-01-01 -->", DAY)[0], True)
-        self.assertEqual(notify_teams.should_notify("abc123abc123", "<!-- health-notify fp=zz at=x -->", DAY), (True, "new"))
+        for marker in ("<!-- health-notify items=aaaaaaaa at=2026-99-99 -->", "<!-- health-notify items=aaaaaaaa at=2099-01-01 -->", "x", ""):
+            self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, DAY), (True, "new", ["aaaaaaaa"]), marker)
 
     def test_a_bad_address_is_reported_without_its_text(self):
         saved = os.environ.get("TEAMS_WEBHOOK_URL")
+        printed = io.StringIO()
         try:
-            for bad in ("ftp://example.org/x?sig=SECRETSIG", "https://exa mple.org/x?sig=SECRETSIG\nmore", "https://[bad/x?sig=SECRETSIG"):
-                os.environ["TEAMS_WEBHOOK_URL"] = bad
-                self.assertFalse(notify_teams.post({"type": "message"}))
+            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+                for bad in ("ftp://example.org/x?sig=SECRETSIG", "https://exa mple.org/x?sig=SECRETSIG\nmore", "https://[bad/x?sig=SECRETSIG"):
+                    os.environ["TEAMS_WEBHOOK_URL"] = bad
+                    self.assertFalse(notify_teams.post({"type": "message"}))
         finally:
             if saved is None:
                 os.environ.pop("TEAMS_WEBHOOK_URL", None)
             else:
                 os.environ["TEAMS_WEBHOOK_URL"] = saved
+        self.assertNotIn("SECRETSIG", printed.getvalue())
+        self.assertEqual(printed.getvalue().count("::warning::"), 3)
 
-    def test_only_new_changed_or_week_old_problems_are_announced(self):
-        marker = "<!-- health-notify fp=abc123abc123 at=2026-11-30 -->"
-        self.assertEqual(notify_teams.should_notify("abc123abc123", "", DAY), (True, "new"))
-        self.assertEqual(notify_teams.should_notify("abc123abc123", marker, DAY), (False, "unchanged"))
+    def test_only_new_problems_and_week_old_ones_are_announced(self):
+        marker = "<!-- health-notify items=aaaaaaaa,bbbbbbbb at=2026-11-30 -->"
+        both = ["aaaaaaaa", "bbbbbbbb"]
+        week = DAY + datetime.timedelta(days=7)
+        self.assertEqual(notify_teams.should_notify(both, "", DAY), (True, "new", both))
+        self.assertEqual(notify_teams.should_notify(both, marker, DAY), (False, "unchanged", both))
+        self.assertEqual(notify_teams.should_notify(both, marker, week - datetime.timedelta(days=1))[0], False)
+        self.assertEqual(notify_teams.should_notify(both, marker, week), (True, "reminder", both))
+        # one problem solved: progress, no message; it coming back later is not news either
+        self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, DAY), (False, "unchanged", both))
+        self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, week), (True, "reminder", ["aaaaaaaa"]))
+        # a problem that was not announced yet
         self.assertEqual(
-            notify_teams.should_notify("abc123abc123", marker, DAY + datetime.timedelta(days=6)), (False, "unchanged")
+            notify_teams.should_notify(["aaaaaaaa", "cccccccc"], marker, DAY), (True, "changed", ["aaaaaaaa", "bbbbbbbb", "cccccccc"])
         )
-        self.assertEqual(
-            notify_teams.should_notify("abc123abc123", marker, DAY + datetime.timedelta(days=7)), (True, "reminder")
-        )
-        self.assertEqual(notify_teams.should_notify("ffffffffffff", marker, DAY), (True, "changed"))
+
+    def run_health(self, report, marker):
+        """Runs the `health` command without an address; returns what it printed."""
+        saved = os.environ.pop("TEAMS_WEBHOOK_URL", None)
+        printed = io.StringIO()
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
+            handle.write(report)
+        argv = ["notify_teams.py", "health", handle.name, "--issue-url", "https://example.org/i", "--run-url", "https://example.org/r"]
+        argv += ["--last-marker", marker, "--today", "2026-11-30"]
+        try:
+            with unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(printed):
+                self.assertEqual(notify_teams.main(), 0)
+        finally:
+            os.unlink(handle.name)
+            if saved is not None:
+                os.environ["TEAMS_WEBHOOK_URL"] = saved
+        return printed.getvalue()
+
+    def test_health_command_on_every_path(self):
+        items = ",".join(notify_teams.items_of(notify_teams.problems_of(REPORT)))
+        same = self.run_health(REPORT, f"<!-- health-notify items={items} at=2026-11-29 -->")
+        self.assertIn("decision=unchanged", same)
+        self.assertIn("notified=false", same)
+        new = self.run_health(REPORT, "")
+        self.assertIn("decision=new", new)
+        self.assertIn("notified=false", new)  # no address in the test
+        self.assertNotIn("marker=", new)
+        broken = self.run_health("", "")
+        self.assertIn("decision=new", broken)
+        still_broken = self.run_health("", f"<!-- health-notify items={notify_teams.BROKEN} at=2026-11-29 -->")
+        self.assertIn("decision=unchanged", still_broken)
 
     def test_card_has_title_text_numbered_steps_and_links(self):
         message = notify_teams.card("T", "X", ["first", "second"], [("Open", "https://example.org/1")])
@@ -123,7 +170,8 @@ class NotifyTest(unittest.TestCase):
     def test_without_the_secret_nothing_is_sent(self):
         saved = os.environ.pop("TEAMS_WEBHOOK_URL", None)
         try:
-            self.assertFalse(notify_teams.post({"type": "message"}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(notify_teams.post({"type": "message"}))
         finally:
             if saved is not None:
                 os.environ["TEAMS_WEBHOOK_URL"] = saved

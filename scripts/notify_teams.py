@@ -10,8 +10,9 @@ Usage:
                        [--require-delivery]   (exit 1 when the message did not get through)
   notify_teams.py health <report.md> --issue-url URL --run-url URL [--last-marker M] [--today D]
 
-`health` decides by itself whether the owner hears about a failed health check: only when the
-problems differ from the ones last announced, or once a week while they stay the same. It prints
+`health` decides by itself whether the owner hears about a failed health check: only when a
+problem appeared that was not announced before, or once a week while problems stay open. A list
+that only gets shorter is progress and is not announced. It prints
 `notified=<true|false>` and, when a message was sent, `marker=<text>`; the caller stores the
 marker in the alert issue and passes the latest one back as --last-marker on the next run.
 """
@@ -28,7 +29,8 @@ import urllib.request
 
 REMIND_AFTER_DAYS = 7
 MAX_PROBLEMS_SHOWN = 8
-MARKER = re.compile(r"<!-- health-notify fp=([0-9a-f]+) at=(\d{4}-\d{2}-\d{2}) -->")
+MARKER = re.compile(r"<!-- health-notify items=([0-9a-f,]+) at=(\d{4}-\d{2}-\d{2}) -->")
+BROKEN = "0" * 8  # the item that stands for "the check itself does not work"
 
 
 def card(title, text, steps, links):
@@ -96,34 +98,37 @@ def normalise(problem):
     # Kubernetes builds these suffixes from an alphabet without vowels, so that a real word at
     # the end of a name (etcd-node1, pg-redis) is not taken for one.
     generated = "bcdfghjklmnpqrstvwxz2456789"
-    problem = re.sub(rf"^(pod \S+?)(-[{generated}]{{6,10}})?-[{generated}]{{5}}(?= )", r"\1", problem)
+    problem = re.sub(rf"^(pod \S+?)(-[{generated}]{{6,10}}|-\d{{8}})?-[{generated}]{{5}}(?= )", r"\1", problem)
     # a number with a unit behind it: 61°C, 91% full, 14 updates, 20 days, 72 MB
     problem = re.sub(r"\d+(\.\d+)?(?= ?(°C|%|[kMGT]i?B\b|(days?|hours?|minutes?|updates?|packages?)\b))", "N", problem)
-    # counters of scripts/node_health.py: "12 reallocated sectors (attribute 5)", "NVMe media errors: 12"
-    problem = re.sub(r"^\d+(?= .* \(attribute \d+\)$)", "N", problem)
+    # counters of scripts/node_health.py, after the "**host**: disk ...: " the report puts in
+    # front: "12 reallocated sectors (attribute 5)", "NVMe media errors: 12"
+    problem = re.sub(r"(?:(?<=: )|^)\d+(?= [a-z -]+ \(attribute \d+\)$)", "N", problem)
     return re.sub(r"(?<=: )\d+$", "N", problem)
 
 
-def fingerprint(problems):
-    joined = "\n".join(sorted({normalise(problem) for problem in problems}))
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:12]
+def items_of(problems):
+    """One short hash per problem, without what changes by itself (see normalise)."""
+    return sorted({hashlib.sha256(normalise(problem).encode("utf-8")).hexdigest()[:8] for problem in problems})
 
 
 def should_notify(current, last_marker, today):
-    """(send?, reason). last_marker: the marker text stored at the last notification, or ''."""
+    """(send?, reason, items to store). current: items_of() of this run; last_marker: the
+    marker text stored at the last notification, or ''."""
     match = MARKER.search(last_marker or "")
-    if not match:
-        return True, "new"
-    if match.group(1) != current:
-        return True, "changed"
     try:
-        age = (today - datetime.date.fromisoformat(match.group(2))).days
+        age = (today - datetime.date.fromisoformat(match.group(2))).days if match else -1
     except ValueError:
-        return True, "new"
-    # a date in the future is not ours either
-    if age >= REMIND_AFTER_DAYS or age < 0:
-        return True, "reminder"
-    return False, "unchanged"
+        age = -1
+    if age < 0:  # no marker, or one that is not ours (bad or future date)
+        return True, "new", current
+    announced = set(match.group(1).split(","))
+    if not set(current) <= announced:
+        # keep what was announced before: a problem that comes back is not news
+        return True, "changed", sorted(announced | set(current))
+    if age >= REMIND_AFTER_DAYS:
+        return True, "reminder", current
+    return False, "unchanged", sorted(announced)
 
 
 def broken_message(issue_url, run_url):
@@ -142,7 +147,7 @@ def health_message(problems, reason, issue_url, run_url):
     count = len(problems)
     title = {
         "new": f"Infrastructure health check: {count} problem{'s' if count != 1 else ''}",
-        "changed": f"Infrastructure health check: the problems changed ({count} now)",
+        "changed": f"Infrastructure health check: new problem ({count} open now)",
         "reminder": f"Infrastructure health check: still {count} open problem{'s' if count != 1 else ''}",
     }[reason]
     shown = [f"- {problem}" for problem in problems[:MAX_PROBLEMS_SHOWN]]
@@ -152,7 +157,7 @@ def health_message(problems, reason, issue_url, run_url):
         "Open the issue: it has the full report of every run.",
         "To have it handled: open Claude Code in the infra repository and say "
         '"fix the open health alert". A failing disk or a degraded RAID should not wait.',
-        "Nothing else is sent while the problems stay the same, except one reminder a week. "
+        "Nothing else is sent unless another problem appears, except one reminder a week. "
         "The issue is closed after the first healthy run.",
     ]
     return card(title, "\n".join(shown), steps, [("Open the issue", issue_url), ("Open the run", run_url)])
@@ -197,15 +202,18 @@ def main():
         problems = []
     today = datetime.date.fromisoformat(args.today) if args.today else datetime.datetime.now(datetime.timezone.utc).date()
     # no problem lines although the check failed: the check itself is broken
-    current = fingerprint(problems) if problems else "0" * 12
-    send_it, reason = should_notify(current, args.last_marker, today)
+    current = items_of(problems) if problems else [BROKEN]
+    send_it, reason, items = should_notify(current, args.last_marker, today)
     print(f"decision={reason}")
-    message = health_message(problems, reason, args.issue_url, args.run_url) if problems else broken_message(args.issue_url, args.run_url)
-    if send_it and post(message):
-        print("notified=true")
-        print(f"marker=<!-- health-notify fp={current} at={today.isoformat()} -->")
-    else:
-        print("notified=false")
+    delivered = False
+    if send_it:
+        if problems:
+            delivered = post(health_message(problems, reason, args.issue_url, args.run_url))
+        else:
+            delivered = post(broken_message(args.issue_url, args.run_url))
+    print(f"notified={'true' if delivered else 'false'}")
+    if delivered:
+        print(f"marker=<!-- health-notify items={','.join(items)} at={today.isoformat()} -->")
     return 0
 
 

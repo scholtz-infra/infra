@@ -8,15 +8,18 @@ happened and, numbered, what to do. The address is the repository secret `TEAMS_
 
 | What happened | Sent by | How often |
 |---|---|---|
-| The health check found problems | `Health check` workflow | once when they appear, again when the list of problems changes, and one reminder a week while it stays the same |
+| The health check found problems | `Health check` workflow | once when they appear, again when a problem appears that was not announced yet, and one reminder a week while any stay open |
 | A **scheduled** `os-patch` or `maintenance` run failed or ran into its time limit | `Run playbook` workflow | once per failed run |
 | The scheduled health check could not do its work (no report) | `Health check` workflow | once a day while it lasts |
 | The agent cannot go on without the owner (a decision, an approval, something only the owner can do) | the agent, with the `Notify owner` workflow | once per task, at the point where it stops |
 
 ## When no message is sent
 
-- A health check that fails with the same problems as before. "The same" ignores what changes by
-  itself: the generated part of a pod name, temperatures, percentages, counts.
+- A health check that fails with the same problems as before, or with fewer. "The same"
+  ignores what changes by itself: the generated part of a pod name, temperatures,
+  percentages, counts.
+- A scheduled run that GitHub cancelled while it was still waiting in the queue: no step of it
+  runs, so nothing can send a message (known gap).
 - A healthy check, a successful run, a merged pull request, progress of any kind.
 - A failed run that somebody started by hand: whoever started it is watching it.
 - Anything the agent can solve itself within what was agreed.
@@ -27,8 +30,9 @@ report at the end of the task instead.
 ## The health alert
 
 The first failing run opens the issue labelled `health-alert`; every further failing run adds
-its report as a comment. A comment that ends with `<!-- health-notify fp=... at=... -->` marks
-a run that sent a Teams message: the next run compares its problems with that marker. Only
+its report as a comment. A comment that ends with `<!-- health-notify items=... at=... -->`
+marks a run that sent a Teams message and lists what has been announced: the next run compares
+its problems with that marker. Only
 markers in comments of the workflow itself count (the issue is public). The first healthy run
 that saw the cluster closes the issue. A problem that comes back later opens a new issue and is
 announced again.

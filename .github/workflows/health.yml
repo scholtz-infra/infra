@@ -45,6 +45,7 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Raise or update the alert issue
+        id: alert
         if: steps.report.outputs.status != '0'
         env:
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
@@ -96,13 +97,17 @@ jobs:
       - name: Fail when problems were found
         if: steps.report.outputs.status != '0'
         run: exit 1
-      # The scheduled check died before it could report (setup, collection, timeout): nothing
-      # above has told anybody.
+      # The scheduled check died before it could report (setup, collection, timeout), or the
+      # alert step died before it reached the Teams message: nothing above has told anybody.
       - name: Tell the owner when the scheduled check itself failed
-        if: (failure() || cancelled()) && github.event_name == 'schedule' && steps.report.outcome != 'success'
+        if: >-
+          (failure() || cancelled()) && github.event_name == 'schedule'
+          && (steps.report.outcome != 'success' || steps.alert.outcome == 'failure' || steps.alert.outcome == 'cancelled')
         env:
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: |
+          # the alert step got as far as its own decision about a message: leave it at that
+          if [ -s notify.out ]; then exit 0; fi
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           python3 scripts/notify_teams.py send \
             --title "Infrastructure health check is not working" \
