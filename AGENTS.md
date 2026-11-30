@@ -144,11 +144,11 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    safe to repeat): `Lint` does not exercise the workflows that reach the servers, and the
    next one to find a broken action would be a scheduled run. `requirements-dev.txt` only
    feeds `Lint`. Revert the update by pull request, before the next scheduled run, when the
-   run after it shows that the tooling broke: the dry run fails because of Ansible itself; a
-   step of the workflow fails (checkout, setup, artifact upload; not the last step, which
-   only says that problems were found); the collection step warns that the health playbook
-   failed; or the report calls every server unreachable. Problems the report finds on the
-   servers themselves are a health alert, not a reason to revert.
+   run after it shows that the tooling itself broke: Ansible does not start, or a step that
+   belongs to the workflow fails (checkout, setup, artifact upload). Unreachable servers,
+   failed tasks and whatever the report finds on the servers are a health alert, not a
+   reason to revert; when it is unclear which of the two it is, run the same workflow once
+   more, and ask the owner if that does not settle it.
    When the update needs other changes too, the agent opens its own pull request with the
    version bump and those changes together, and closes Renovate's after its own is merged,
    only when both name the same version; it does not push to Renovate branches.

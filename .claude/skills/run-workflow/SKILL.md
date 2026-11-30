@@ -22,13 +22,14 @@ It runs from `main`, so the change must be merged first.
    gh workflow run ansible.yml -f playbook=<site|platform|os-patch|k8s-upgrade> [-f limit=<hosts>] [-f check=true]
    gh workflow run health.yml          # read-only
    ```
-3. Find the run. Note the time before you dispatch, then list until a run appears that was
-   created after it, with event `workflow_dispatch` and your playbook in the title:
+3. Find the run: `gh workflow run` prints its URL. If it does not, list the runs and take the
+   one whose `databaseId` is higher than the newest one you saw in step 1:
    `gh run list --workflow ansible.yml --limit 5 --json databaseId,status,conclusion,event,displayTitle,createdAt,url`.
-   If it ends `cancelled`, look whether it ever ran: `gh run view <id> --json jobs`. No job,
-   or a job without a started step: it was replaced in the queue, dispatch it again when
-   every run is `completed`. A job with steps: it was stopped half-way (time limit, cancelled
-   by hand); treat it as a failure (step 5) and check the health first, do not just repeat it.
+   If your run ends `cancelled`: it was replaced in the queue only when it has no job at all
+   (`gh run view <id> --json jobs`) and a newer run was created at that moment; then dispatch
+   it again when every run is `completed`. In every other case somebody or something stopped
+   it (the owner, the time limit): do not repeat it. Treat a run that had started as a
+   failure (step 5), check the health, and ask the owner why it was stopped.
    Give the owner the URL. Runs start immediately unless the owner has added a required
    reviewer to the `production` environment; then say that it is waiting for their approval
    and never approve it yourself.
