@@ -138,11 +138,20 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    `platform` for anything in `platform/releases.yml` (charts, Helm, local-path-provisioner),
    `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`; one minor version at a time),
    `site` for anything else in `group_vars`, and for Ansible in `requirements.txt` a `site`
-   dry run (`check`) right after the merge, before the next scheduled run. A GitHub Actions
-   update needs no run beyond its own checks. When the update needs other changes too, the
-   agent opens its own pull request with the version bump and those changes together, and
-   closes Renovate's after its own is merged, only when both name the same version; it does
-   not push to Renovate branches.
+   dry run (`check`) right after the merge, before the next scheduled run. After a GitHub
+   Actions update (workflows, `.github/actions`) run `Health check` once, and after a major
+   update of `actions/checkout` also `apps` (it checks out a second repository; the run is
+   safe to repeat): `Lint` does not exercise the workflows that reach the servers, and the
+   next one to find a broken action would be a scheduled run. `requirements-dev.txt` only
+   feeds `Lint`. Revert the update by pull request, before the next scheduled run, when the
+   run after it shows that the tooling itself broke: Ansible does not start, or a step that
+   belongs to the workflow fails (checkout, setup, artifact upload). Unreachable servers,
+   failed tasks and whatever the report finds on the servers are a health alert, not a
+   reason to revert; when it is unclear which of the two it is, run the same workflow once
+   more, and ask the owner if that does not settle it.
+   When the update needs other changes too, the agent opens its own pull request with the
+   version bump and those changes together, and closes Renovate's after its own is merged,
+   only when both name the same version; it does not push to Renovate branches.
 
    **`config` repository.** No pull request: read the diff critically before the push, and
    tell the owner in the conversation what was left open.
