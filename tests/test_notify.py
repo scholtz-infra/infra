@@ -56,7 +56,6 @@ class NotifyTest(unittest.TestCase):
         same = [
             ("12 reallocated sectors (attribute 5)", "14 reallocated sectors (attribute 5)"),
             ("NVMe media errors: 12", "NVMe media errors: 13"),
-            ("NVMe critical warning flags: 4", "NVMe critical warning flags: 5"),
             ("NVMe wear at 91% of rated life", "NVMe wear at 92% of rated life"),
             ("newest local etcd snapshot is 30 hours old", "newest local etcd snapshot is 54 hours old"),
             ("filesystem / is 91% full", "filesystem / is 93% full"),
@@ -80,6 +79,7 @@ class NotifyTest(unittest.TestCase):
         for first, second in same:
             self.assertEqual(notify_teams.normalise(first), notify_teams.normalise(second), first)
         different = [
+            ("NVMe critical warning flags: 1", "NVMe critical warning flags: 4"),  # a bit mask, not a counter
             ("12 reallocated sectors (attribute 5)", "12 pending sectors (attribute 197)"),
             ("pod kube-system/etcd-node1 is unhealthy (phase Running)", "pod kube-system/etcd-node2 is unhealthy (phase Running)"),
             ("RAID md1 is DEGRADED [U_] members: sda1", "RAID md2 is DEGRADED [U_] members: sda1"),
@@ -120,13 +120,14 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(notify_teams.should_notify(both, marker, DAY), (False, "unchanged", both))
         self.assertEqual(notify_teams.should_notify(both, marker, week - datetime.timedelta(days=1))[0], False)
         self.assertEqual(notify_teams.should_notify(both, marker, week), (True, "reminder", both))
-        # one problem solved: progress, no message; it coming back later is not news either
+        # one problem solved: progress, no message
         self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, DAY), (False, "unchanged", both))
-        self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, week), (True, "reminder", both))
+        # the next message stores what is open then, so that b counts as news when it returns
+        self.assertEqual(notify_teams.should_notify(["aaaaaaaa"], marker, week), (True, "reminder", ["aaaaaaaa"]))
+        after_reminder = "<!-- health-notify items=aaaaaaaa at=2026-12-07 -->"
+        self.assertEqual(notify_teams.should_notify(both, after_reminder, week), (True, "changed", both))
         # a problem that was not announced yet
-        self.assertEqual(
-            notify_teams.should_notify(["aaaaaaaa", "cccccccc"], marker, DAY), (True, "changed", ["aaaaaaaa", "bbbbbbbb", "cccccccc"])
-        )
+        self.assertEqual(notify_teams.should_notify(["aaaaaaaa", "cccccccc"], marker, DAY), (True, "changed", ["aaaaaaaa", "cccccccc"]))
 
     def run_health(self, report, marker):
         """Runs the `health` command without an address; returns what it printed."""
@@ -182,6 +183,14 @@ class NotifyTest(unittest.TestCase):
         lines = message["attachments"][0]["content"]["body"][1]["text"].splitlines()
         self.assertEqual(lines[0], "- NEW: problem 9")
         self.assertEqual(lines[1], "- problem 0")
+
+    def test_markdown_characters_of_a_problem_are_shown_as_they_are(self):
+        raid = "**s-01-de**: RAID md1 is DEGRADED [U_] members: sda2[0] sdb2[1](F)"
+        for reason, announced in (("new", set()), ("changed", set())):
+            message = notify_teams.health_message([raid], reason, "https://example.org/i", "https://example.org/r", announced)
+            text = message["attachments"][0]["content"]["body"][1]["text"]
+            self.assertIn(r"sdb2\[1\]\(F\)", text)
+        self.assertTrue(text.startswith("- NEW: "))
 
     def test_without_the_secret_nothing_is_sent(self):
         saved = os.environ.pop("TEAMS_WEBHOOK_URL", None)

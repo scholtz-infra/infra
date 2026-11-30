@@ -10,7 +10,7 @@ happened and, numbered, what to do. The address is the repository secret `TEAMS_
 |---|---|---|
 | The **scheduled** health check found problems | `Health check` workflow | once when they appear, again when a problem appears that was not announced yet, and one reminder a week while any stay open |
 | A **scheduled** `os-patch` or `maintenance` run failed or ran into its time limit | `Run playbook` workflow | once per failed run |
-| The scheduled health check could not do its work (no report) | `Health check` workflow | once a day while it lasts |
+| The scheduled health check could not do its work or could not report | `Health check` workflow | once a day while the run dies before its report; once, then a reminder a week, when the report script itself fails |
 | The agent cannot go on without the owner (a decision, an approval, something only the owner can do) | the agent, with the `Notify owner` workflow | once per task, at the point where it stops |
 
 ## When no message is sent
@@ -32,10 +32,11 @@ report at the end of the task instead.
 
 The first failing run opens the issue labelled `health-alert`; every further failing run adds
 its report as a comment. A comment that ends with `<!-- health-notify items=... at=... -->`
-marks a run that sent a Teams message and lists what has been announced: the next run compares
-its problems with that marker. Only
+marks a run that sent a Teams message and lists the problems that were open then: the next run
+compares its problems with that marker. Only
 markers in comments of the workflow itself count (the issue is public). The first healthy run
-that saw the cluster closes the issue. A problem that comes back later opens a new issue and is
+closes the issue; a run that cannot reach the Kubernetes API of an existing cluster is not
+healthy. A problem that comes back later opens a new issue and is
 announced again.
 
 ## Sending a message as the agent

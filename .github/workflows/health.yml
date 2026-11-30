@@ -64,11 +64,12 @@ jobs:
           else
             issue_url=$(gh issue create --title "Infrastructure health problem" --label health-alert --body-file report.md)
           fi
-          # A check somebody started by hand is watched by whoever started it: only the
-          # scheduled check tells the owner (docs/notifications.md).
+          # A check somebody started by hand, or a re-run, is watched by whoever started it:
+          # only the scheduled check tells the owner (docs/notifications.md). The message goes
+          # out before its marker is stored: if storing fails, it is sent again the next day.
           : > notify.out
           notify_failed=0
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
             python3 scripts/notify_teams.py health report.md --issue-url "$issue_url" --last-marker "$last_marker" \
               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > notify.out || notify_failed=1
             cat notify.out
@@ -82,15 +83,13 @@ jobs:
           fi
           # the issue has the report; the step below sends a plain message instead
           if [ "$notify_failed" = "1" ]; then echo "::error::the Teams notification failed"; exit 1; fi
-      # Only a run that saw the cluster may call it healthy: without the node list the report
-      # has no cluster part and finds no problem in it.
+      # A run that could not see an existing cluster is not healthy: the report says so itself
+      # (scripts/health_report.py, api_problems).
       - name: Close the alert issue after a healthy run
         if: steps.report.outputs.status == '0'
         run: |
           issue=$(gh issue list --label health-alert --state open --json number --jq '.[0].number // empty')
-          if [ -n "$issue" ] && [ ! -s health/cluster-nodes.json ]; then
-            echo "::warning::no cluster data in this run: the health-alert issue stays open"
-          elif [ -n "$issue" ]; then
+          if [ -n "$issue" ]; then
             gh issue close "$issue" --comment "Healthy again: [run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           fi
       - uses: actions/upload-artifact@v7
@@ -108,7 +107,7 @@ jobs:
       # alert step died before it reached the Teams message: nothing above has told anybody.
       - name: Tell the owner when the scheduled check itself failed
         if: >-
-          (failure() || cancelled()) && github.event_name == 'schedule'
+          (failure() || cancelled()) && github.event_name == 'schedule' && github.run_attempt == '1'
           && (steps.report.outcome != 'success' || steps.alert.outcome == 'failure' || steps.alert.outcome == 'cancelled')
         env:
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}

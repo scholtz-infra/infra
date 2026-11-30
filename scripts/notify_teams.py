@@ -96,7 +96,9 @@ def normalise(problem):
     pod name (the pod is recreated) and measured values. Names of servers, disks and pods keep
     their numbers."""
     # Kubernetes builds these suffixes from an alphabet without vowels, so that a real word at
-    # the end of a name (etcd-node1, pg-redis) is not taken for one.
+    # the end of a name (etcd-node1, pg-redis) is not taken for one. A name that ends in five
+    # such letters of its own (web-https) is taken for one: accepted, it only merges two pods
+    # of one namespace into one item.
     generated = "bcdfghjklmnpqrstvwxz2456789"
     problem = re.sub(rf"^(pod \S+?)(-[{generated}]{{6,10}}|-\d{{8}})?-[{generated}]{{5}}(?= )", r"\1", problem)
     # a number with a unit behind it: 61°C, 91% full, 14 updates, 20 days, 72 MB
@@ -104,7 +106,7 @@ def normalise(problem):
     # counters of scripts/node_health.py, after the "**host**: disk ...: " the report puts in
     # front: "12 reallocated sectors (attribute 5)", "NVMe media errors: 12"
     problem = re.sub(r"(?:(?<=: )|^)\d+(?= [a-z -]+ \(attribute \d+\)$)", "N", problem)
-    problem = re.sub(r"(?<=: )\d+$", "N", problem)
+    problem = re.sub(r"(?<=media errors: )\d+$", "N", problem)
     # a degraded array is one problem from the failure to the end of the rebuild, whatever its
     # members and state look like on the way; an unhealthy pod is one problem in every phase
     problem = re.sub(r"(RAID \S+ is DEGRADED).*$", r"\1", problem)
@@ -127,11 +129,12 @@ def should_notify(current, last_marker, today):
     if age < 0:  # no marker, or one that is not ours (bad or future date)
         return True, "new", current
     announced = set(match.group(1).split(","))
+    # The marker is rewritten with every message and then holds what is open at that moment:
+    # a problem that was solved before the last message is news when it comes back.
     if not set(current) <= announced:
-        # keep what was announced before: a problem that comes back is not news
-        return True, "changed", sorted(announced | set(current))
+        return True, "changed", current
     if age >= REMIND_AFTER_DAYS:
-        return True, "reminder", sorted(announced)
+        return True, "reminder", current
     return False, "unchanged", sorted(announced)
 
 
@@ -141,7 +144,7 @@ def broken_message(issue_url, run_url):
         "Open the run: the failed step shows why no report was written.",
         'To have it handled: open Claude Code in the infra repository and say "the health check itself fails, fix it".',
         "Until it is fixed nobody watches disks, RAID, certificates and the cluster. "
-        "Nothing else is sent while it stays like this, except one reminder a week.",
+        "Nothing else is sent while it stays like this, except one reminder a week.",  # docs/notifications.md
     ]
     text = "The daily health check failed without a report, so the state of the servers and the cluster is unknown."
     return card("Infrastructure health check is not working", text, steps, [("Open the run", run_url), ("Open the issue", issue_url)])
@@ -155,9 +158,11 @@ def health_message(problems, reason, issue_url, run_url, announced=()):
         "changed": f"Infrastructure health check: new problem ({count} open now)",
         "reminder": f"Infrastructure health check: still {count} open problem{'s' if count != 1 else ''}",
     }[reason]
+    # Teams reads the text as Markdown: "sdb2[1](F)" of a degraded array would become a link
+    problems = [re.sub(r"([\[\]()])", r"\\\1", problem) for problem in problems]
     ordered = list(problems)
     if reason == "changed":
-        fresh = [problem for problem in problems if items_of([problem])[0] not in announced]
+        fresh = [problem for problem in problems if items_of([problem.replace("\\", "")])[0] not in announced]
         ordered = [f"NEW: {problem}" for problem in fresh] + [problem for problem in problems if problem not in fresh]
     shown = [f"- {problem}" for problem in ordered[:MAX_PROBLEMS_SHOWN]]
     if count > MAX_PROBLEMS_SHOWN:
