@@ -11,9 +11,10 @@ description: Upgrade Kubernetes (kubeadm, kubelet, control plane) to a newer pat
    versions support the target; upgrade those first if needed (`platform-app`).
 2. Health check must be green (`cluster-health`).
 3. PR: change `kubernetes_version` in `inventory/production/group_vars/all.yml` to the target
-   of step 1. Renovate opens one PR per minor version: use the one for the next minor, the
-   PRs for later minors wait until the cluster is there. If none names exactly the target
-   version, open a PR of your own, and close a Renovate
+   of step 1. Renovate opens a PR for patch releases and one PR per later minor version: use
+   the one that names exactly the target version (the patch PR for a patch upgrade, the PR
+   of the next minor for a minor upgrade); the PRs for later minors wait until the cluster
+   is there. If none names exactly the target version, open a PR of your own, and close a Renovate
    PR only after yours is merged and only when it names the same version. The owner agrees to
    the target version first (AGENTS.md rule 1, "Renovate").
 4. Review the pull request and merge it (AGENTS.md rule 1). Right after that run `k8s-upgrade`

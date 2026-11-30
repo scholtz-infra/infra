@@ -139,12 +139,16 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`; one minor version at a time),
    `site` for anything else in `group_vars`, and for Ansible in `requirements.txt` a `site`
    dry run (`check`) right after the merge, before the next scheduled run. After a GitHub
-   Actions update (workflows, `.github/actions`) run `Health check` once: `Lint` does not
-   exercise the workflows that reach the servers, and the next one to find a broken action
-   would be a scheduled run. `requirements-dev.txt` only feeds `Lint`. If the dry run fails
-   because of Ansible itself, or the `Health check` run fails in a step before its report
-   (checkout, setup, collection), revert the update by pull request before the next scheduled
-   run; a run that only reports health problems is a health alert, not a reason to revert.
+   Actions update (workflows, `.github/actions`) run `Health check` once, and after a major
+   update of `actions/checkout` also `apps` (it checks out a second repository; the run is
+   safe to repeat): `Lint` does not exercise the workflows that reach the servers, and the
+   next one to find a broken action would be a scheduled run. `requirements-dev.txt` only
+   feeds `Lint`. Revert the update by pull request, before the next scheduled run, when the
+   run after it shows that the tooling broke: the dry run fails because of Ansible itself; a
+   step of the workflow fails (checkout, setup, artifact upload; not the last step, which
+   only says that problems were found); the collection step warns that the health playbook
+   failed; or the report calls every server unreachable. Problems the report finds on the
+   servers themselves are a health alert, not a reason to revert.
    When the update needs other changes too, the agent opens its own pull request with the
    version bump and those changes together, and closes Renovate's after its own is merged,
    only when both name the same version; it does not push to Renovate branches.
