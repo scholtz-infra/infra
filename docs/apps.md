@@ -128,9 +128,9 @@ gets a directory on one of them like this:
 
 1. `host_dirs` creates the directory, owned by the user the container runs as. It is only
    created below a volume that is listed for that server in `host_vars` and that is mounted
-   at that moment; otherwise the run stops. `host_dirs` is written at the release in
-   `helm.yml`, or, for an application made of plain manifests, at its namespace in
-   `namespaces.yml`.
+   at that moment. `host_dirs` is written at the release in `helm.yml`, or, for an
+   application made of plain manifests, at its namespace in `namespaces.yml`. One directory
+   (server and path) is listed once, in one of the two files.
 2. The chart, or a manifest in `apps/<namespace>/`, creates a PersistentVolume of type
    `hostPath` for that directory, with a node affinity for the server, and a
    PersistentVolumeClaim bound to exactly that volume (`volumeName`, `storageClassName: ""`;
@@ -167,6 +167,11 @@ spec:
               values: [s-01-de]
 ```
 
+When the data volume is not mounted, or its server does not answer, the directory is not
+created and the manifests of that namespace, or that release, are left out of the run:
+everything else is applied, and the run ends as failed and names what was left out. A wrong
+entry (unknown server, path outside a data volume) stops the run before anything is applied.
+
 `claimRef` reserves the volume for the claim of its namespace; without it any claim in the
 cluster that asks for an empty storage class could take it.
 
@@ -191,7 +196,8 @@ What keeps this safe when the cluster has several servers:
    were created or changed, by name. Manifest contents are never printed: the log is public.
 
 `apps` is safe to repeat and only touches the namespaces listed in `namespaces.yml`, plus what
-the charts in `helm.yml` create and the directories listed in the two files.
+the charts in `helm.yml` create, the cluster-wide objects found in the manifests (a
+PersistentVolume, see above) and the directories listed in the two files.
 
 ## What it does not do
 
