@@ -23,7 +23,10 @@ disk"). Which directories exist, and for what, is written in the `config` reposi
 
 A platform release can have directories there too (`host_dirs` in `platform/releases.yml`,
 created by the `platform` playbook). So far: Elasticsearch, `/mnt/nvme1/elasticsearch-hot` and
-`/mnt/14TB/elasticsearch-warm` ([logging.md](logging.md)).
+`/mnt/14TB/elasticsearch-warm` ([logging.md](logging.md)). The `apps` playbook refuses these
+directories (and any around or inside them) for an application; the other way round is not
+checked, because the `platform` playbook does not see the `config` repository: before giving a
+platform release a new directory, make sure no application of `config` uses it.
 
 ## How the playbook works
 

@@ -400,7 +400,9 @@ extraObjects:
         2. Index template `logs-tiered`: a data stream named logs-*-* uses that policy, unless
            a more specific template (an integration) applies to it.
         3. Size limit: while the indices of all logs-*-* data streams together are larger than
-           the limit (or more than 400), the oldest one is deleted.
+           the limit (or more than 400), the oldest one is deleted; an index that is still
+           being written to is never deleted. When the size alone is still too large, the
+           largest streams start new indices, which the next run can delete.
         """
         import base64
         import http.client
@@ -601,8 +603,8 @@ extraObjects:
 
         main()
 {% endraw %}
-  # Runs the script above every ten minutes. A failed run stays visible for an hour (and in the
-  # health check); the next run tries again.
+  # Runs the script above every ten minutes; the next run tries again after a failure. A failed
+  # run stays visible for an hour, so the daily health check only sees failures that repeat.
   lifecycleJob: |
     apiVersion: batch/v1
     kind: CronJob
