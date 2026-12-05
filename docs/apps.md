@@ -17,7 +17,7 @@ in neither.
 ## Layout of the configuration repository
 
 ```text
-namespaces.yml            the namespaces, and who may reach them
+namespaces.yml            the namespaces, who may reach them, the directories they need on a server
 apps/<namespace>/*.yaml   Kubernetes manifests of that namespace
 helm.yml                  Helm releases, and the directories they need on a server (optional)
 docs/                     how to add an application, how its secrets are handled
@@ -74,9 +74,9 @@ For every namespace in `namespaces.yml`:
 4. runs `kubectl apply -n <namespace>` on everything in `apps/<namespace>/`. A manifest that
    names a different namespace is refused.
 
-Then it creates the directories on the servers that are listed as `host_dirs`, of a namespace
-or of a release in `helm.yml`, and installs or upgrades every release of `helm.yml`
-([Helm releases](#helm-releases)).
+Before any of that it creates the directories on the servers that are listed as `host_dirs`,
+of a namespace or of a release in `helm.yml`; after it, it installs or upgrades every release
+of `helm.yml` ([Helm releases](#helm-releases)).
 
 Namespaces that belong to the platform or to a tenant repository (`platform/tenants.yml`) are
 rejected.
@@ -115,9 +115,9 @@ releases:
   Secret that a `VaultStaticSecret` in `apps/<namespace>/` creates.
 - **The namespace** is created by the steps above, with its pod security standard and network
   policies. A release cannot add a namespace of its own.
-- **A chart is trusted like a manifest and more**: Helm runs with full cluster rights, so a
-  chart can create cluster-wide objects (a PersistentVolume, for example). Only list charts
-  you trust.
+- **A chart is trusted like a manifest**: both are applied with full cluster rights and can
+  create cluster-wide objects (a PersistentVolume, for example), and a chart comes from
+  somewhere else. Only list charts you trust.
 - The playbook does not wait for the pods of a release to become ready (some applications need
   hours for that) and it never uninstalls a release.
 
@@ -133,7 +133,8 @@ gets a directory on one of them like this:
    `namespaces.yml`.
 2. The chart, or a manifest in `apps/<namespace>/`, creates a PersistentVolume of type
    `hostPath` for that directory, with a node affinity for the server, and a
-   PersistentVolumeClaim bound to exactly that volume (`volumeName`, `storageClassName: ""`).
+   PersistentVolumeClaim bound to exactly that volume (`volumeName`, `storageClassName: ""`;
+   the volume names the claim in `claimRef`).
    The pod mounts the claim. A pod cannot name a host path itself: the pod security standard
    `baseline` forbids it.
 
@@ -151,6 +152,9 @@ spec:
   accessModes: [ReadWriteOnce]
   storageClassName: ""
   persistentVolumeReclaimPolicy: Retain
+  claimRef:                   # only this claim may bind the volume
+    namespace: my-store
+    name: data
   hostPath:
     path: /mnt/14TB/my-store
     type: Directory
@@ -163,8 +167,8 @@ spec:
               values: [s-01-de]
 ```
 
-The manifests are applied before the directories are created: on the first run the pod waits
-in `ContainerCreating` for a moment and starts by itself once the directory exists.
+`claimRef` reserves the volume for the claim of its namespace; without it any claim in the
+cluster that asks for an empty storage class could take it.
 
 What keeps this safe when the cluster has several servers:
 
