@@ -221,7 +221,8 @@ Playbooks:
 - `maintenance` - etcd snapshot and defragmentation, kubeadm certificate renewal, Vault unseal,
   housekeeping; every step only acts when needed.
 - `apps` - applies the namespaces, network policies and manifests of the `config` repository,
-  creates the server directories and installs the Helm releases listed in its `helm.yml`
+  creates the server directories listed there (`host_dirs` in `namespaces.yml` and `helm.yml`)
+  and installs the Helm releases of its `helm.yml`
   (`docs/apps.md`); never deletes anything except unlisted network policies.
 - `vault-import` - writes the content of the temporary `VAULT_IMPORT` repository secret into
   Vault (`docs/vault.md`); delete that secret after the run.

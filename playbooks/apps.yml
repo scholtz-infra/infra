@@ -2,14 +2,16 @@
 # The `Run playbook` workflow checks that repository out next to this one and passes its path in
 # CONFIG_DIR. Layout of the configuration repository:
 #
-#   namespaces.yml          which namespaces exist, which receive web traffic, who may connect
+#   namespaces.yml          which namespaces exist, which receive web traffic, who may connect,
+#                           and the directories their manifests need on a server
 #   apps/<namespace>/       Kubernetes manifests of that namespace (*.yaml, *.yml, *.json)
 #   helm.yml                optional: Helm releases, and the directories they need on a server
 #
 # Per namespace this playbook creates the namespace itself, the login the Vault Secrets Operator
-# uses for it (docs/vault.md) and its network policies, then applies the manifests. After that
-# it creates the server directories listed in helm.yml and installs or upgrades the Helm
-# releases. Nothing is ever deleted except network policies that are no longer listed.
+# uses for it (docs/vault.md) and its network policies, then applies the manifests. Before
+# that it creates the server directories listed in namespaces.yml and helm.yml, after that it
+# installs or upgrades the Helm releases. Nothing is ever deleted except network policies that
+# are no longer listed.
 #
 # The workflow log of this repository is public: manifest contents never appear in it, only
 # namespace names and the names of changed objects.
@@ -64,6 +66,220 @@
         that: apps_namespaces | map(attribute='name') | unique | length == apps_namespaces | length
         fail_msg: "namespaces.yml lists a namespace twice"
         quiet: true
+
+    # helm.yml is read and checked, and the server directories are checked and created, before
+    # anything is applied: a wrong entry stops the run while the cluster is still untouched.
+    # The releases themselves are installed at the end (docs/apps.md, "Helm releases").
+    - name: Look for helm.yml in the configuration repository
+      ansible.builtin.stat:
+        path: "{{ apps_config_dir }}/helm.yml"
+      register: apps_helm_file
+      delegate_to: localhost
+      become: false
+
+    - name: Read helm.yml
+      ansible.builtin.include_vars:
+        file: "{{ apps_config_dir }}/helm.yml"
+        name: apps_helm_config
+      when: apps_helm_file.stat.exists
+
+    - name: Remember the Helm releases
+      ansible.builtin.set_fact:
+        apps_helm_releases: "{{ (apps_helm_config | default({})).releases | default([]) }}"
+
+    - name: Validate helm.yml
+      ansible.builtin.assert:
+        that:
+          - item.name is string
+          - item.name is match('^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$')
+          - item.namespace in (apps_namespaces | map(attribute='name') | list)
+          - item.repo is string
+          - item.repo is match('^https://[^ ]+$')
+          - item.chart is string
+          - item.chart is match('^[a-z0-9][-a-z0-9]*$')
+          - item.version is string
+          - item.version is match('^v?[0-9][0-9A-Za-z.+-]*$')
+          - item.values_urls | default([]) | reject('match', '^https://[^ ]+$') | list | length == 0
+          - item.values_files | default([]) | reject('match', '^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$') | list | length == 0
+        fail_msg: >-
+          helm.yml: every release needs `name`, a `namespace` that is listed in namespaces.yml,
+          `repo` (https), `chart` and a quoted `version`; `values_urls` are https addresses and
+          `values_files` are paths inside the configuration repository.
+        quiet: true
+      loop: "{{ apps_helm_releases }}"
+      loop_control:
+        label: "{{ item.namespace | default('?') }}/{{ item.name | default('?') }}"
+
+    - name: Check that Helm release names are unique
+      ansible.builtin.assert:
+        that: >-
+          apps_helm_releases | map(attribute='name') | unique | length == apps_helm_releases | length
+        fail_msg: "helm.yml lists a release name twice"
+        quiet: true
+
+    # Not a loop: a failing loop item would print the whole namespace or release into the log.
+    - name: Check that every host_dirs is a list
+      vars:
+        apps_host_dirs_values: >-
+          {{ (apps_namespaces + apps_helm_releases) | selectattr('host_dirs', 'defined')
+             | map(attribute='host_dirs') | list }}
+      ansible.builtin.assert:
+        that:
+          - apps_host_dirs_values | reject('sequence') | list | length == 0
+          - apps_host_dirs_values | select('string') | list | length == 0
+          - apps_host_dirs_values | select('mapping') | list | length == 0
+        fail_msg: "namespaces.yml, helm.yml: `host_dirs` is a list of directories"
+        quiet: true
+
+    # Directories on a server's data volume: `host_dirs` of a namespace (for its manifests) and
+    # of a Helm release, handled alike. Only where the entry stands and the entry itself are
+    # kept, so that a failing task prints nothing else of the namespace or release.
+    - name: Remember the server directories of the namespaces
+      ansible.builtin.set_fact:
+        apps_host_dirs: >-
+          {{ apps_host_dirs | default([])
+             + [{'source': 'namespaces.yml, namespace ' ~ item.0.name, 'kind': 'namespace',
+                 'name': item.0.name, 'dir': item.1}] }}
+      loop: "{{ apps_namespaces | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}"
+
+    - name: Remember the server directories of the Helm releases
+      ansible.builtin.set_fact:
+        apps_host_dirs: >-
+          {{ apps_host_dirs | default([])
+             + [{'source': 'helm.yml, release ' ~ item.0.name, 'kind': 'release',
+                 'name': item.0.name, 'dir': item.1}] }}
+      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}"
+
+    # A directory is only created below a data volume of that server (host_vars, docs/storage.md).
+    - name: Validate the server directories
+      vars:
+        apps_dir_mounts: >-
+          {{ (hostvars.get(item.dir.host, {}).storage_arrays | default([])
+              + hostvars.get(item.dir.host, {}).storage_partitions | default([]))
+             | map(attribute='mount') | map('regex_escape') | join('|') }}
+      ansible.builtin.assert:
+        that:
+          - item.dir is mapping
+          - item.dir.host is defined
+          - item.dir.host is string
+          - item.dir.host in groups['k8s_cluster']
+          - apps_dir_mounts | length > 0
+          - item.dir.path is defined
+          - item.dir.path is string
+          - item.dir.path is match('^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$')
+          - item.dir.path is match('^(' ~ apps_dir_mounts ~ ')/')
+          - item.dir.owner | default(1000) | int > 0
+          - item.dir.mode | default('0750') is match('^0[0-7]{3}$')
+        fail_msg: >-
+          {{ item.source }}: a `host_dirs` entry needs `host` (a server of the inventory) and
+          `path` below one of that server's data volumes; `owner` is a numeric user id other
+          than root, `mode` a quoted octal mode.
+        quiet: true
+      loop: "{{ apps_host_dirs | default([]) }}"
+      loop_control:
+        label: "{{ item.source }}"
+
+    # Two entries for one directory could disagree about its owner or mode.
+    - name: Check that no server directory is listed twice
+      vars:
+        apps_dir_keys: >-
+          {{ apps_host_dirs | default([]) | map(attribute='dir.host')
+             | zip(apps_host_dirs | default([]) | map(attribute='dir.path')) | map('join', ':') | list }}
+      ansible.builtin.assert:
+        that: apps_dir_keys | unique | length == apps_dir_keys | length
+        fail_msg: >-
+          The same server and path are listed more than once in `host_dirs`:
+          {% for entry in apps_host_dirs | default([]) %}{% if apps_dir_keys | select('eq', entry.dir.host ~ ':' ~ entry.dir.path)
+          | list | length > 1 %}{{ entry.source }}; {% endif %}{% endfor %}
+        quiet: true
+
+    # A data volume that is not mounted, a server that does not answer or a directory that
+    # cannot be created must not keep the other applications from being deployed. The two tasks
+    # below therefore go on after an error (which stays visible in the log); the namespaces and
+    # releases concerned are left out further down, and the run fails at the very end.
+    #
+    # Without the mount check a directory would be created on the system disk while the data
+    # volume is not mounted, and the application would fill the system disk.
+    - name: Check that the data volume of each directory is mounted
+      vars:
+        apps_dir_mounts: >-
+          {{ (hostvars[item.dir.host].storage_arrays | default([])
+              + hostvars[item.dir.host].storage_partitions | default([]))
+             | map(attribute='mount') | map('regex_escape') | join('|') }}
+      ansible.builtin.command:
+        argv:
+          - findmnt
+          - -n
+          - "{{ item.dir.path | regex_search('^(' ~ apps_dir_mounts ~ ')(?=/)') }}"
+      delegate_to: "{{ item.dir.host }}"
+      changed_when: false
+      check_mode: false
+      ignore_errors: true
+      ignore_unreachable: true
+      register: apps_dir_mount_checks
+      loop: "{{ apps_host_dirs | default([]) }}"
+      loop_control:
+        label: "{{ item.source }} on {{ item.dir.host }}"
+
+    - name: Remember the directories whose data volume is missing
+      vars:
+        apps_dir_results: "{{ apps_dir_mount_checks.results | default([]) }}"
+      ansible.builtin.set_fact:
+        apps_dirs_unmounted: >-
+          {{ (apps_dir_results | selectattr('failed', 'defined') | selectattr('failed') | list
+              + apps_dir_results | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+             | map(attribute='item') | list }}
+
+    - name: Create the server directories
+      ansible.builtin.file:
+        path: "{{ item.dir.path }}"
+        state: directory
+        owner: "{{ item.dir.owner | default(1000) | int }}"
+        group: "{{ item.dir.owner | default(1000) | int }}"
+        mode: "{{ item.dir.mode | default('0750') }}"
+      delegate_to: "{{ item.dir.host }}"
+      when: item not in apps_dirs_unmounted
+      ignore_errors: true
+      ignore_unreachable: true
+      register: apps_dir_creations
+      loop: "{{ apps_host_dirs | default([]) }}"
+      loop_control:
+        label: "{{ item.source }} on {{ item.dir.host }}"
+
+    - name: Remember the directories that are missing
+      vars:
+        apps_dir_results: "{{ apps_dir_creations.results | default([]) }}"
+      ansible.builtin.set_fact:
+        apps_dirs_missing: >-
+          {{ apps_dirs_unmounted
+             + (apps_dir_results | selectattr('failed', 'defined') | selectattr('failed') | list
+                + apps_dir_results | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+               | map(attribute='item') | list }}
+
+    # An application is left out as a whole: the manifests of a namespace also when the
+    # directory of one of its releases is missing, a release also when a directory of its
+    # namespace is missing.
+    - name: Remember the namespaces and releases that are left out
+      vars:
+        apps_missing_releases: >-
+          {{ apps_dirs_missing | selectattr('kind', 'eq', 'release') | map(attribute='name') | unique | list }}
+      ansible.builtin.set_fact:
+        apps_blocked_namespaces: >-
+          {{ (apps_dirs_missing | selectattr('kind', 'eq', 'namespace') | map(attribute='name') | list
+              + apps_helm_releases | selectattr('name', 'in', apps_missing_releases) | map(attribute='namespace') | list)
+             | unique | list }}
+
+    - name: Say what is left out
+      ansible.builtin.debug:
+        msg: >-
+          A directory on a data volume is missing (see the errors above). Left out of this run,
+          with all manifests and releases of their namespace:
+          {{ apps_dirs_missing | map(attribute='source') | unique | join('; ') }}
+      when: apps_dirs_missing | length > 0
 
     - name: Look for the manifests of each namespace
       ansible.builtin.stat:
@@ -148,7 +364,9 @@
       loop: "{{ apps_manifest_dirs.results }}"
       loop_control:
         label: "{{ item.item.name }}"
-      when: item.stat.exists
+      when:
+        - item.stat.exists
+        - item.item.name not in apps_blocked_namespaces
       register: apps_apply
       changed_when: "'created' in apps_apply.stdout or 'configured' in apps_apply.stdout"
 
@@ -160,112 +378,7 @@
         label: "{{ item.item.item.name }}"
       when: item.stdout_lines is defined
 
-    # Helm releases (docs/apps.md, "Helm releases"). Unlike a manifest, a chart may create
-    # cluster-wide objects, for example a PersistentVolume on a server's data disk.
-    - name: Look for helm.yml in the configuration repository
-      ansible.builtin.stat:
-        path: "{{ apps_config_dir }}/helm.yml"
-      register: apps_helm_file
-      delegate_to: localhost
-      become: false
-
-    - name: Read helm.yml
-      ansible.builtin.include_vars:
-        file: "{{ apps_config_dir }}/helm.yml"
-        name: apps_helm_config
-      when: apps_helm_file.stat.exists
-
-    - name: Remember the Helm releases
-      ansible.builtin.set_fact:
-        apps_helm_releases: "{{ (apps_helm_config | default({})).releases | default([]) }}"
-
-    - name: Validate helm.yml
-      ansible.builtin.assert:
-        that:
-          - item.name is string
-          - item.name is match('^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$')
-          - item.namespace in (apps_namespaces | map(attribute='name') | list)
-          - item.repo is string
-          - item.repo is match('^https://[^ ]+$')
-          - item.chart is string
-          - item.chart is match('^[a-z0-9][-a-z0-9]*$')
-          - item.version is string
-          - item.version is match('^v?[0-9][0-9A-Za-z.+-]*$')
-          - item.values_urls | default([]) | reject('match', '^https://[^ ]+$') | list | length == 0
-          - item.values_files | default([]) | reject('match', '^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$') | list | length == 0
-        fail_msg: >-
-          helm.yml: every release needs `name`, a `namespace` that is listed in namespaces.yml,
-          `repo` (https), `chart` and a quoted `version`; `values_urls` are https addresses and
-          `values_files` are paths inside the configuration repository.
-        quiet: true
-      loop: "{{ apps_helm_releases }}"
-      loop_control:
-        label: "{{ item.namespace | default('?') }}/{{ item.name | default('?') }}"
-
-    - name: Check that Helm release names are unique
-      ansible.builtin.assert:
-        that: >-
-          apps_helm_releases | map(attribute='name') | unique | length == apps_helm_releases | length
-        fail_msg: "helm.yml lists a release name twice"
-        quiet: true
-
-    # A directory is only created below a data volume of that server (host_vars, docs/storage.md).
-    - name: Validate the server directories of the Helm releases
-      vars:
-        apps_dir_mounts: >-
-          {{ (hostvars.get(item.1.host, {}).storage_arrays | default([])
-              + hostvars.get(item.1.host, {}).storage_partitions | default([]))
-             | map(attribute='mount') | map('regex_escape') | join('|') }}
-      ansible.builtin.assert:
-        that:
-          - item.1.host in groups['k8s_cluster']
-          - apps_dir_mounts | length > 0
-          - item.1.path is string
-          - item.1.path is match('^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$')
-          - item.1.path is match('^(' ~ apps_dir_mounts ~ ')/')
-          - item.1.owner | default(1000) | int > 0
-          - item.1.mode | default('0750') is match('^0[0-7]{3}$')
-        fail_msg: >-
-          helm.yml: a `host_dirs` entry needs `host` (a server of the inventory) and `path`
-          below one of that server's data volumes; `owner` is a numeric user id other than root,
-          `mode` a quoted octal mode.
-        quiet: true
-      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
-      loop_control:
-        label: "{{ item.0.name }} on {{ item.1.host | default('?') }}"
-
-    # Without this check a directory would be created on the system disk while the data volume
-    # is not mounted, and the application would fill the system disk.
-    - name: Check that the data volume of each directory is mounted
-      vars:
-        apps_dir_mounts: >-
-          {{ (hostvars[item.1.host].storage_arrays | default([])
-              + hostvars[item.1.host].storage_partitions | default([]))
-             | map(attribute='mount') | map('regex_escape') | join('|') }}
-      ansible.builtin.command:
-        argv:
-          - findmnt
-          - -n
-          - "{{ item.1.path | regex_search('^(' ~ apps_dir_mounts ~ ')(?=/)') }}"
-      delegate_to: "{{ item.1.host }}"
-      changed_when: false
-      check_mode: false
-      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
-      loop_control:
-        label: "{{ item.0.name }} on {{ item.1.host }}"
-
-    - name: Create the server directories of the Helm releases
-      ansible.builtin.file:
-        path: "{{ item.1.path }}"
-        state: directory
-        owner: "{{ item.1.owner | default(1000) | int }}"
-        group: "{{ item.1.owner | default(1000) | int }}"
-        mode: "{{ item.1.mode | default('0750') }}"
-      delegate_to: "{{ item.1.host }}"
-      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
-      loop_control:
-        label: "{{ item.0.name }} on {{ item.1.host }}"
-
+    # Helm releases (docs/apps.md, "Helm releases"); helm.yml was read and checked above.
     - name: Create the values directories of the Helm releases
       ansible.builtin.file:
         path: "/etc/kubernetes/apps/_helm/{{ item.name }}"
@@ -304,4 +417,16 @@
       loop: "{{ apps_helm_releases }}"
       loop_control:
         label: "{{ item.namespace }}/{{ item.name }} {{ item.chart }} {{ item.version }}"
+      when: item.namespace not in apps_blocked_namespaces
       changed_when: true
+
+    - name: Fail when a directory on a data volume was missing
+      ansible.builtin.assert:
+        that: apps_dirs_missing | length == 0
+        fail_msg: >-
+          A directory on a data volume is missing: the volume is not mounted, its server did
+          not answer, or the directory could not be created (the error is further up;
+          docs/storage.md). Everything else was applied. Left out, with all manifests and
+          releases of their namespace:
+          {{ apps_dirs_missing | map(attribute='source') | unique | join('; ') }}
+        quiet: true
