@@ -87,8 +87,13 @@
       loop_control:
         label: "{{ item.0.name }}: {{ item.1.path | default('?') }}"
 
-    # Without this check a directory would be created on the system disk while the data volume
-    # is not mounted, and the application would fill the system disk.
+    # A data volume that is not mounted, a server that does not answer or a directory that
+    # cannot be created must not keep the rest of the platform from being installed. The two
+    # tasks below therefore go on after an error (which stays visible in the log); the releases
+    # concerned are left out further down, and the run fails at the very end.
+    #
+    # Without the mount check a directory would be created on the system disk while the data
+    # volume is not mounted, and the application would fill the system disk.
     - name: Check that the data volume of each directory is mounted
       vars:
         platform_dir_mounts: >-
@@ -103,21 +108,43 @@
       delegate_to: "{{ item.1.host }}"
       changed_when: false
       check_mode: false
+      ignore_errors: true
+      ignore_unreachable: true
+      register: platform_dir_mount_checks
       loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
       loop_control:
         label: "{{ item.0.name }}: {{ item.1.path }} on {{ item.1.host }}"
 
     - name: Create the server directories of the releases
       ansible.builtin.file:
-        path: "{{ item.1.path }}"
+        path: "{{ item.item.1.path }}"
         state: directory
-        owner: "{{ item.1.owner | default(1000) | int }}"
-        group: "{{ item.1.owner | default(1000) | int }}"
-        mode: "{{ item.1.mode | default('0750') }}"
-      delegate_to: "{{ item.1.host }}"
-      loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
+        owner: "{{ item.item.1.owner | default(1000) | int }}"
+        group: "{{ item.item.1.owner | default(1000) | int }}"
+        mode: "{{ item.item.1.mode | default('0750') }}"
+      delegate_to: "{{ item.item.1.host }}"
+      when:
+        - not (item.failed | default(false))
+        - not (item.unreachable | default(false))
+      ignore_errors: true
+      ignore_unreachable: true
+      register: platform_dir_creations
+      loop: "{{ platform_dir_mount_checks.results | default([]) }}"
       loop_control:
-        label: "{{ item.0.name }}: {{ item.1.path }} on {{ item.1.host }}"
+        label: "{{ item.item.0.name }}: {{ item.item.1.path }} on {{ item.item.1.host }}"
+
+    - name: Remember the releases whose directories are missing
+      vars:
+        platform_dir_checked: "{{ platform_dir_mount_checks.results | default([]) }}"
+        platform_dir_created: "{{ platform_dir_creations.results | default([]) }}"
+      ansible.builtin.set_fact:
+        platform_releases_held: >-
+          {{ ((platform_dir_checked | selectattr('failed', 'defined') | selectattr('failed') | list
+               + platform_dir_checked | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+              | map(attribute='item.0.name') | list
+              + (platform_dir_created | selectattr('failed', 'defined') | selectattr('failed') | list
+                 + platform_dir_created | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+              | map(attribute='item.item.0.name') | list) | unique }}
 
     - name: Create the values directory
       ansible.builtin.file:
@@ -130,6 +157,7 @@
         src: "{{ playbook_dir }}/../platform/values/{{ item.name }}.yaml"
         dest: "/etc/kubernetes/platform/{{ item.name }}.yaml"
         mode: "0600"
+      when: item.name not in platform_releases_held
       loop: "{{ platform_releases }}"
       loop_control:
         label: "{{ item.name }}"
@@ -142,10 +170,22 @@
         --namespace {{ item.namespace }} --create-namespace
         --values /etc/kubernetes/platform/{{ item.name }}.yaml
         --wait --timeout 15m
+      when: item.name not in platform_releases_held
       loop: "{{ platform_releases }}"
       loop_control:
         label: "{{ item.name }} {{ item.version }}"
       changed_when: true
+
+    # The network policies further down are written for every platform namespace.
+    - name: Create the namespace of a release that was left out
+      ansible.builtin.command: kubectl create namespace {{ item.namespace }}
+      register: platform_held_namespace
+      changed_when: platform_held_namespace.rc == 0
+      failed_when: platform_held_namespace.rc != 0 and 'AlreadyExists' not in platform_held_namespace.stderr
+      when: item.name in platform_releases_held
+      loop: "{{ platform_releases }}"
+      loop_control:
+        label: "{{ item.namespace }}"
 
     - name: Wait for all nodes to be Ready
       ansible.builtin.command: kubectl wait --for=condition=Ready nodes --all --timeout=300s
@@ -229,3 +269,11 @@
       changed_when: >-
         'created' in platform_network.stdout or 'configured' in platform_network.stdout
         or 'pruned' in platform_network.stdout
+
+    - name: Fail when a release was left out
+      ansible.builtin.fail:
+        msg: >-
+          Not installed or updated, because a directory on a server's data volume is missing
+          (see the failed tasks above; docs/storage.md): {{ platform_releases_held | join(', ') }}.
+          Everything else was applied.
+      when: platform_releases_held | length > 0

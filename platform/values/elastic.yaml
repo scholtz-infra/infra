@@ -164,6 +164,10 @@ eck-beats:
         prospector:
           scanner:
             fingerprint.enabled: true
+            # The smallest possible: a file is only read once it is this long, and a crashing
+            # container may write just one short line. Every line starts with a timestamp in
+            # nanoseconds, so two files do not begin alike.
+            fingerprint.length: 64
             symlinks: true
         file_identity.fingerprint: ~
         index: logs-k8s.pods-{{ cluster_name }}
@@ -197,7 +201,8 @@ eck-beats:
         containers:
           - name: filebeat
             securityContext:
-              # Root: the log files and the journal of the server are readable by root only.
+              # Root: the log files and the journal of the server are readable by root only,
+              # and chroot (for the server's journalctl) needs root and this capability.
               runAsUser: 0
               capabilities:
                 add: [SYS_CHROOT]
@@ -219,8 +224,22 @@ eck-beats:
               - name: varlogpods
                 mountPath: /var/log/pods
                 readOnly: true
-              - name: hostfs
-                mountPath: /hostfs
+              # What the server's journalctl needs, as a root directory of its own (`chroot`
+              # of the journald input). Deliberately not the whole filesystem of the server.
+              - name: host-usr
+                mountPath: /hostfs/usr
+                readOnly: true
+              - name: host-lib
+                mountPath: /hostfs/lib
+                readOnly: true
+              - name: host-lib64
+                mountPath: /hostfs/lib64
+                readOnly: true
+              - name: host-machine-id
+                mountPath: /hostfs/etc/machine-id
+                readOnly: true
+              - name: host-journal
+                mountPath: /hostfs/var/log/journal
                 readOnly: true
         volumes:
           - name: varlogcontainers
@@ -229,9 +248,26 @@ eck-beats:
           - name: varlogpods
             hostPath:
               path: /var/log/pods
-          - name: hostfs
+          - name: host-usr
             hostPath:
-              path: /
+              path: /usr
+              type: Directory
+          - name: host-lib
+            hostPath:
+              path: /usr/lib
+              type: Directory
+          - name: host-lib64
+            hostPath:
+              path: /usr/lib64
+              type: Directory
+          - name: host-machine-id
+            hostPath:
+              path: /etc/machine-id
+              type: File
+          - name: host-journal
+            hostPath:
+              path: /var/log/journal
+              type: Directory
 
 extraObjects:
   # The data directories on the server (created by the platform playbook from `host_dirs`).
@@ -332,15 +368,17 @@ extraObjects:
 
         1. Lifecycle policy `logs-tiered`: a log index takes new data for a day on the hot
            tier, stays there one more day and then moves to the warm tier.
-        2. Index template `logs-tiered`: every data stream named logs-*-* uses that policy.
-        3. Size limit: while all log indices together are larger than the limit, the oldest
-           one is deleted.
+        2. Index template `logs-tiered`: a data stream named logs-*-* uses that policy, unless
+           a more specific template (an integration) applies to it.
+        3. Size limit: while the indices of all logs-*-* data streams together are larger than
+           the limit, the oldest one is deleted.
         """
         import base64
         import json
         import os
         import ssl
         import sys
+        import time
         import urllib.error
         import urllib.request
 
@@ -385,6 +423,10 @@ extraObjects:
         }
 
 
+        class Failed(Exception):
+            pass
+
+
         def call(method, path, body=None, missing_ok=False):
             request = urllib.request.Request(
                 ES + path,
@@ -399,22 +441,44 @@ extraObjects:
                 if missing_ok and error.code == 404:
                     return None
                 detail = error.read().decode(errors="replace")[:1000]
-                sys.exit("%s %s: HTTP %s %s" % (method, path, error.code, detail))
+                raise Failed("%s %s: HTTP %s %s" % (method, path, error.code, detail))
+            except OSError as error:
+                raise Failed("%s %s: %s" % (method, path, error))
 
 
-        def main():
+        def wait_for_elasticsearch():
+            """Elasticsearch may still be starting, or may not know this job's user yet."""
+            deadline = time.monotonic() + 300
+            while True:
+                try:
+                    return call("GET", "/")
+                except Failed as error:
+                    if time.monotonic() > deadline:
+                        raise
+                    print("waiting for Elasticsearch: %s" % error)
+                    time.sleep(15)
+
+
+        def log_streams():
+            found = call("GET", "/_data_stream/" + PATTERN, missing_ok=True) or dict()
+            return found.get("data_streams", [])
+
+
+        def setup():
             call("PUT", "/_ilm/policy/" + NAME, POLICY)
             call("PUT", "/_index_template/" + NAME, TEMPLATE)
+            # A data stream created before the template existed got the built-in `logs`
+            # template. Data streams with a template of their own (integrations) are left alone.
+            for stream in log_streams():
+                if stream.get("template") in (NAME, "logs"):
+                    call("PUT", "/" + stream["name"] + "/_settings", SETTINGS)
 
-            streams = (call("GET", "/_data_stream/" + PATTERN, missing_ok=True) or dict()).get(
-                "data_streams", []
-            )
+
+        def enforce_limit():
+            streams = log_streams()
             if not streams:
                 print("no log data streams yet")
                 return
-            # A data stream created before the template existed.
-            call("PUT", "/" + PATTERN + "/_settings", SETTINGS, missing_ok=True)
-
             write_index = dict()
             for stream in streams:
                 names = [index["index_name"] for index in stream["indices"]]
@@ -422,15 +486,13 @@ extraObjects:
                     write_index[name] = name == names[-1]
             rows = call(
                 "GET",
-                "/_cat/indices/" + ",".join(stream["name"] for stream in streams)
+                "/_cat/indices/" + PATTERN
                 + "?format=json&bytes=b&h=index,store.size,creation.date&expand_wildcards=all",
             )
             indices = sorted(
-                (
-                    (int(row["creation.date"]), row["index"], int(row["store.size"] or 0))
-                    for row in rows
-                    if row["index"] in write_index
-                ),
+                (int(row["creation.date"]), row["index"], int(row["store.size"] or 0))
+                for row in rows
+                if row["index"] in write_index
             )
             total = sum(size for _, _, size in indices)
             print("logs: %.1f GiB in %d indices, limit %.1f GiB"
@@ -449,6 +511,19 @@ extraObjects:
                 for stream in streams:
                     call("POST", "/" + stream["name"] + "/_rollover")
                 print("still above the limit: rolled over %d data streams" % len(streams))
+
+
+        def main():
+            wait_for_elasticsearch()
+            errors = []
+            # The limit is enforced also when the setup fails, and the other way round.
+            for step in (setup, enforce_limit):
+                try:
+                    step()
+                except Failed as error:
+                    errors.append("%s: %s" % (step.__name__, error))
+            if errors:
+                sys.exit("\n".join(errors))
 
 
         main()
