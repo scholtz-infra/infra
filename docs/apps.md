@@ -130,7 +130,9 @@ gets a directory on one of them like this:
    created below a volume that is listed for that server in `host_vars` and that is mounted
    at that moment. `host_dirs` is written at the release in `helm.yml`, or, for an
    application made of plain manifests, at its namespace in `namespaces.yml`. One directory
-   (server and path) is listed once, in one of the two files.
+   (server and path) is listed once, in one of the two files. A directory of a platform release
+   (`host_dirs` in `platform/releases.yml` of the infra repository, for example the data of
+   Elasticsearch) is refused, and so is one around or inside it.
 2. The chart, or a manifest in `apps/<namespace>/`, creates a PersistentVolume of type
    `hostPath` for that directory, with a node affinity for the server, and a
    PersistentVolumeClaim bound to exactly that volume (`volumeName`, `storageClassName: ""`;

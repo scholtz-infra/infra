@@ -4,8 +4,10 @@
 # Only Kibana is reachable from the internet, at https://{{ kibana_fqdn }}. Elasticsearch stays
 # inside the cluster.
 {# The two directories of this release on the server's data volumes (platform/releases.yml). #}
-{% set hot = item.host_dirs | selectattr('path', 'search', '/elasticsearch-hot$') | first %}
-{% set warm = item.host_dirs | selectattr('path', 'search', '/elasticsearch-warm$') | first %}
+{% set hot = item.host_dirs | selectattr('path', 'search', '/elasticsearch-hot$') | first
+   | mandatory("platform/releases.yml: a host_dirs path of release elastic must end in /elasticsearch-hot") %}
+{% set warm = item.host_dirs | selectattr('path', 'search', '/elasticsearch-warm$') | first
+   | mandatory("platform/releases.yml: a host_dirs path of release elastic must end in /elasticsearch-warm") %}
 {# Upper limit for all logs together, in GB (10^9 bytes). #}
 {% set logs_max_gb = 100 %}
 

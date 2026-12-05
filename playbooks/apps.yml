@@ -197,6 +197,27 @@
           | list | length > 1 %}{{ entry.source }}; {% endif %}{% endfor %}
         quiet: true
 
+    # A directory of a platform release (platform/releases.yml), such as the data of
+    # Elasticsearch, is not handed to an application, nor a directory around or inside it.
+    - name: Check that no server directory overlaps one of a platform release
+      vars:
+        apps_platform_paths: >-
+          {{ platform_releases | subelements('host_dirs', skip_missing=True) | map(attribute='1')
+             | selectattr('host', 'eq', item.dir.host) | map(attribute='path') | list }}
+      ansible.builtin.assert:
+        that:
+          - >-
+            apps_platform_paths | length == 0 or item.dir.path is not
+            match('^(' ~ (apps_platform_paths | map('regex_escape') | join('|')) ~ ')(/|$)')
+          - apps_platform_paths | select('match', '^' ~ (item.dir.path | regex_escape) ~ '(/|$)') | list | length == 0
+        fail_msg: >-
+          {{ item.source }}: {{ item.dir.path }} on {{ item.dir.host }} is, contains or lies in a
+          directory of a platform release (`host_dirs` in platform/releases.yml).
+        quiet: true
+      loop: "{{ apps_host_dirs | default([]) }}"
+      loop_control:
+        label: "{{ item.source }}"
+
     # A data volume that is not mounted, a server that does not answer or a directory that
     # cannot be created must not keep the other applications from being deployed. The two tasks
     # below therefore go on after an error (which stays visible in the log); the namespaces and

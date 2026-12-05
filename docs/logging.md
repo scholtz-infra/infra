@@ -19,7 +19,9 @@ for a new node), and sends two streams:
 | `logs-k8s.pods-prod` | output of every container in the cluster, with the names of its namespace, pod, container and node (`kubernetes.*`) |
 | `logs-host.journal-prod` | the systemd journal of each Ubuntu server: kernel, sshd, sudo, kubelet, containerd, cron, timers ... (`host.name` is the server) |
 
-A server that is not a node of this cluster does not send anything.
+A server that is not a node of this cluster does not send anything. A container whose whole output is
+shorter than about 25 characters is not sent either: Filebeat recognises a log file by its
+first 64 bytes, of which Kubernetes' own prefix (time stamp, stream) takes about 40.
 
 ## Where the logs are stored, and for how long
 
