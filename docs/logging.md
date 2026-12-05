@@ -34,7 +34,8 @@ Elasticsearch has two nodes, both on `s-01-de`:
   for one more day and is then moved to the hard disks. A log line is therefore on NVMe for
   between one and two days. This is the lifecycle policy `logs-tiered`.
 - **All logs together stay below 100 GB.** Every ten minutes the job `logs-lifecycle` adds up
-  the size of all log indices and deletes the oldest ones while the sum is above 95 GB. There is
+  the size of all log indices (also those of rejected documents) and deletes the oldest ones
+while the sum is above 95 GB. There is
   no limit by age: with few logs they are kept for a long time (at most 400 daily indices,
   about 200 days with the two streams above).
 - Both rules apply to every data stream named `logs-*-*`, also to one you add yourself. A
@@ -100,7 +101,9 @@ snapshot and restore, depending on its version; both need settings in
 
 Elasticsearch runs only on the server that holds its directories. While that server is
 drained or restarted (OS patching), Elasticsearch and Kibana are down; Filebeat keeps its
-position and sends what it missed afterwards.
+position and sends what it missed afterwards. That bridges short outages only: Kubernetes keeps
+the last 50 MiB of a container's output (5 files of 10 MiB), and a busy container overwrites
+older lines within hours.
 
 Filebeat reads the journal with the server's own `journalctl` (a small wrapper starts it with
 the server's loader and libraries, mounted read-only) and remembers its position in

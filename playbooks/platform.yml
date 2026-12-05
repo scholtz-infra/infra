@@ -57,6 +57,33 @@
             extra_opts: ["--strip-components=1", "linux-{{ helm_arch }}/helm"]
             mode: "0755"
 
+    - name: Check that every host_dirs of a release is a list
+      ansible.builtin.assert:
+        that:
+          - item.host_dirs is sequence
+          - item.host_dirs is not string
+          - item.host_dirs is not mapping
+        fail_msg: "platform/releases.yml, release {{ item.name }}: `host_dirs` is a list of directories"
+        quiet: true
+      when: item.host_dirs is defined
+      loop: "{{ platform_releases }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Two entries for one directory could disagree about its owner or mode.
+    - name: Check that no server directory of a release is listed twice
+      vars:
+        platform_dir_keys: >-
+          {{ platform_releases | subelements('host_dirs', skip_missing=True)
+             | map(attribute='1') | map(attribute='host')
+             | zip(platform_releases | subelements('host_dirs', skip_missing=True)
+                   | map(attribute='1') | map(attribute='path'))
+             | map('join', ':') | list }}
+      ansible.builtin.assert:
+        that: platform_dir_keys | unique | length == platform_dir_keys | length
+        fail_msg: "platform/releases.yml: the same server and path are listed more than once in `host_dirs`"
+        quiet: true
+
     # Directories of a release on a server's data volume (`host_dirs` in platform/releases.yml).
     # Only created below a data volume of that server (host_vars, docs/storage.md).
     - name: Validate the server directories of the releases

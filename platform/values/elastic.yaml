@@ -89,6 +89,9 @@ eck-kibana:
     server.publicBaseUrl: https://{{ kibana_fqdn }}
     # Nothing about this installation is reported to Elastic.
     telemetry.optIn: false
+    # Kibana itself serves plain HTTP behind the ingress and would otherwise not mark its
+    # session cookie as HTTPS-only.
+    xpack.security.secureCookies: true
   # TLS ends at the ingress, like for every other website of the cluster; Kibana itself serves
   # plain HTTP inside the cluster.
   http:
@@ -377,7 +380,7 @@ extraObjects:
         logs_lifecycle:
           cluster: [monitor, manage_ilm, manage_index_templates]
           indices:
-            - names: ["logs-*", ".ds-logs-*"]
+            - names: ["logs-*", ".ds-logs-*", ".fs-logs-*"]
               privileges: [manage, manage_failure_store]
   lifecycleScript: |
     apiVersion: v1
@@ -514,40 +517,58 @@ extraObjects:
             if not streams:
                 print("no log data streams yet")
                 return
-            write_index = dict()
+            # Every index of the log data streams, also those of their failure store (documents
+            # Elasticsearch rejected; still on for streams with a template of their own):
+            # name -> (what to roll over to replace it, whether it is being written to).
+            owner = dict()
             for stream in streams:
-                names = [index["index_name"] for index in stream["indices"]]
-                for name in names:
-                    write_index[name] = name == names[-1]
+                failure_store = stream.get("failure_store") or dict()
+                for target, group in (
+                    (stream["name"], stream["indices"]),
+                    (stream["name"] + "::failures", failure_store.get("indices", [])),
+                ):
+                    names = [index["index_name"] for index in group]
+                    for name in names:
+                        owner[name] = (target, name == names[-1])
             rows = call(
                 "GET",
-                "/_cat/indices/" + PATTERN
+                "/_cat/indices/.ds-logs-*,.fs-logs-*"
                 + "?format=json&bytes=b&h=index,store.size,creation.date&expand_wildcards=all",
             )
             indices = sorted(
                 (int(row["creation.date"]), row["index"], int(row["store.size"] or 0))
                 for row in rows
-                if row["index"] in write_index
+                if row["index"] in owner
             )
             total = sum(size for _, _, size in indices)
             print("logs: %.1f GB in %d indices, limit %.1f GB"
                   % (total / GB, len(indices), LIMIT / GB))
             count = len(indices)
+            deleted = set()
             for _, name, size in indices:
                 if total <= LIMIT and count <= MAX_INDICES:
                     break
-                if write_index[name]:
+                if owner[name][1]:
                     continue
                 call("DELETE", "/" + name)
+                deleted.add(name)
                 total -= size
                 count -= 1
                 print("deleted %s (%.1f GB)" % (name, size / GB))
             if total > LIMIT:
-                # Only the indices being written to are left: start new ones, so that these
-                # can be deleted by the next run.
-                for stream in streams:
-                    call("POST", "/" + stream["name"] + "/_rollover")
-                print("still above the limit: rolled over %d data streams" % len(streams))
+                # Only indices being written to are left. Start new ones for the largest of
+                # them, as many as needed to get below the limit, so that the next run can
+                # delete them; the small streams keep their newest data.
+                writing = sorted(
+                    ((size, owner[name][0]) for _, name, size in indices if name not in deleted),
+                    reverse=True,
+                )
+                for size, target in writing:
+                    if total <= LIMIT:
+                        break
+                    call("POST", "/" + target + "/_rollover")
+                    total -= size
+                    print("still above the limit: rolled over %s (%.1f GB)" % (target, size / GB))
 
 
         def main():
