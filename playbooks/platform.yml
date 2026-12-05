@@ -70,20 +70,6 @@
       loop_control:
         label: "{{ item.name }}"
 
-    # Two entries for one directory could disagree about its owner or mode.
-    - name: Check that no server directory of a release is listed twice
-      vars:
-        platform_dir_keys: >-
-          {{ platform_releases | subelements('host_dirs', skip_missing=True)
-             | map(attribute='1') | map(attribute='host')
-             | zip(platform_releases | subelements('host_dirs', skip_missing=True)
-                   | map(attribute='1') | map(attribute='path'))
-             | map('join', ':') | list }}
-      ansible.builtin.assert:
-        that: platform_dir_keys | unique | length == platform_dir_keys | length
-        fail_msg: "platform/releases.yml: the same server and path are listed more than once in `host_dirs`"
-        quiet: true
-
     # Directories of a release on a server's data volume (`host_dirs` in platform/releases.yml).
     # Only created below a data volume of that server (host_vars, docs/storage.md).
     - name: Validate the server directories of the releases
@@ -114,6 +100,20 @@
       loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
       loop_control:
         label: "{{ item.0.name }}: {{ item.1.path | default('?') }}"
+
+    # Two entries for one directory could disagree about its owner or mode.
+    - name: Check that no server directory of a release is listed twice
+      vars:
+        platform_dir_keys: >-
+          {{ platform_releases | subelements('host_dirs', skip_missing=True)
+             | map(attribute='1') | map(attribute='host')
+             | zip(platform_releases | subelements('host_dirs', skip_missing=True)
+                   | map(attribute='1') | map(attribute='path'))
+             | map('join', ':') | list }}
+      ansible.builtin.assert:
+        that: platform_dir_keys | unique | length == platform_dir_keys | length
+        fail_msg: "platform/releases.yml: the same server and path are listed more than once in `host_dirs`"
+        quiet: true
 
     # A data volume that is not mounted, a server that does not answer or a directory that
     # cannot be created must not keep the rest of the platform from being installed. The two

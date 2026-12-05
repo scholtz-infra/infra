@@ -401,6 +401,7 @@ extraObjects:
            the limit (or more than 400), the oldest one is deleted.
         """
         import base64
+        import http.client
         import json
         import os
         import ssl
@@ -449,7 +450,9 @@ extraObjects:
             # OpenTelemetry (120) and those of integrations (200).
             "priority": 110,
             "data_stream": dict(),
-            "composed_of": ["logs@mappings", "logs@settings", "ecs@mappings"],
+            # As the built-in `logs` template, which this one replaces for logs-*-*.
+            "composed_of": ["logs@mappings", "logs@settings", "logs@custom", "ecs@mappings"],
+            "ignore_missing_component_templates": ["logs@custom"],
             "template": {
                 "settings": SETTINGS,
                 # Documents that Elasticsearch rejects are refused, not kept in a second set
@@ -479,7 +482,7 @@ extraObjects:
                     return None
                 detail = error.read().decode(errors="replace")[:1000]
                 raise Failed("%s %s: HTTP %s %s" % (method, path, error.code, detail))
-            except OSError as error:
+            except (OSError, http.client.HTTPException, ValueError) as error:
                 raise Failed("%s %s: %s" % (method, path, error))
 
 
@@ -507,9 +510,19 @@ extraObjects:
             # A data stream created before the template existed got the built-in `logs`
             # template. Data streams with a template of their own (integrations) are left alone.
             for stream in log_streams():
-                if stream.get("template") in (NAME, "logs"):
-                    call("PUT", "/" + stream["name"] + "/_settings", SETTINGS)
-                    call("PUT", "/_data_stream/" + stream["name"] + "/_options", FAILURE_STORE)
+                if stream.get("template") not in (NAME, "logs"):
+                    continue
+                call("PUT", "/" + stream["name"] + "/_settings", SETTINGS)
+                call("PUT", "/_data_stream/" + stream["name"] + "/_options", FAILURE_STORE)
+                # ILM finishes the current phase of an index with the policy it started with.
+                # A write index that started under another one (Filebeat was faster than the
+                # first run of this job) is replaced, so that the new one follows this policy.
+                write = stream["indices"][-1]["index_name"]
+                explain = call("GET", "/" + write + "/_ilm/explain")["indices"].get(write, dict())
+                started_with = (explain.get("phase_execution") or dict()).get("policy")
+                if started_with and started_with != NAME:
+                    call("POST", "/" + stream["name"] + "/_rollover")
+                    print("rolled over %s: its write index followed %s" % (stream["name"], started_with))
 
 
         def enforce_limit():

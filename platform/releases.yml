@@ -90,7 +90,8 @@ platform_releases:
 
 # Version of Elasticsearch, Kibana and Filebeat (platform/values/elastic.yaml). Read the upgrade
 # notes of the Elastic Stack before a minor or major bump, and keep it within what the
-# eck-operator version above supports.
+# eck-operator version above supports. Renovate watches the Elasticsearch image only: before
+# merging, check that the Kibana and Filebeat images of the same version are published.
 # renovate: datasource=docker depName=docker.elastic.co/elasticsearch/elasticsearch
 elastic_stack_version: "9.5.7"
 # Image of the job that sets up the log lifecycle and keeps the logs below their size limit.
