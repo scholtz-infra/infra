@@ -2,6 +2,9 @@
 # To add an infrastructure application (Redis, ...): add an entry here plus a values file in
 # platform/values/<name>.yaml (a Jinja template, inventory variables are available).
 #
+# `force_conflicts` (optional, default false): Helm overwrites fields that an operator has
+# written into the release's resources, instead of failing the upgrade.
+#
 # `host_dirs` (optional) lists directories the release needs on a data volume of a server
 # (docs/storage.md): {host, path, owner (numeric user id, default 1000), mode (default "0750")}.
 # They are created before the release is installed; the values file reads them as
@@ -78,6 +81,10 @@ platform_releases:
     chart: eck-stack
     # renovate: datasource=helm registryUrl=https://helm.elastic.co depName=eck-stack
     version: "0.20.0"
+    # The operator writes its defaults back into the resources of this release (for example
+    # an empty `podTemplate.metadata` in every node set), and Helm's server-side apply then
+    # refuses the next upgrade. Helm's values win; the operator adds its defaults again.
+    force_conflicts: true
     host_dirs:
       # Hot tier: logs of the last day, and every index that is not a log.
       - host: s-01-de
