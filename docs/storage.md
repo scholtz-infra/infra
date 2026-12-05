@@ -21,6 +21,10 @@ PersistentVolume that is tied to this server ([apps.md](apps.md), "Data on a ser
 disk"). Which directories exist, and for what, is written in the `config` repository
 (`namespaces.yml` and `helm.yml`), not here.
 
+A platform release can have directories there too (`host_dirs` in `platform/releases.yml`,
+created by the `platform` playbook). So far: Elasticsearch, `/mnt/nvme1/elasticsearch-hot` and
+`/mnt/14TB/elasticsearch-warm` ([logging.md](logging.md)).
+
 ## How the playbook works
 
 `Run playbook > storage`. For every volume in the list:

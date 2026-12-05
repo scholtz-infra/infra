@@ -57,6 +57,68 @@
             extra_opts: ["--strip-components=1", "linux-{{ helm_arch }}/helm"]
             mode: "0755"
 
+    # Directories of a release on a server's data volume (`host_dirs` in platform/releases.yml).
+    # Only created below a data volume of that server (host_vars, docs/storage.md).
+    - name: Validate the server directories of the releases
+      vars:
+        platform_dir_mounts: >-
+          {{ (hostvars.get(item.1.host, {}).storage_arrays | default([])
+              + hostvars.get(item.1.host, {}).storage_partitions | default([]))
+             | map(attribute='mount') | map('regex_escape') | join('|') }}
+      ansible.builtin.assert:
+        that:
+          - item.1 is mapping
+          - item.1.host is defined
+          - item.1.host is string
+          - item.1.host in groups['k8s_cluster']
+          - platform_dir_mounts | length > 0
+          - item.1.path is defined
+          - item.1.path is string
+          - item.1.path is match('^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$')
+          - item.1.path is match('^(' ~ platform_dir_mounts ~ ')/')
+          - item.1.owner | default(1000) | int > 0
+          - item.1.mode | default('0750') is match('^0[0-7]{3}$')
+        fail_msg: >-
+          platform/releases.yml, release {{ item.0.name }}: a `host_dirs` entry needs `host` (a
+          server of the inventory) and `path` below one of that server's data volumes; `owner`
+          is a numeric user id other than root, `mode` a quoted octal mode.
+        quiet: true
+      loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1.path | default('?') }}"
+
+    # Without this check a directory would be created on the system disk while the data volume
+    # is not mounted, and the application would fill the system disk.
+    - name: Check that the data volume of each directory is mounted
+      vars:
+        platform_dir_mounts: >-
+          {{ (hostvars[item.1.host].storage_arrays | default([])
+              + hostvars[item.1.host].storage_partitions | default([]))
+             | map(attribute='mount') | map('regex_escape') | join('|') }}
+      ansible.builtin.command:
+        argv:
+          - findmnt
+          - -n
+          - "{{ item.1.path | regex_search('^(' ~ platform_dir_mounts ~ ')(?=/)') }}"
+      delegate_to: "{{ item.1.host }}"
+      changed_when: false
+      check_mode: false
+      loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1.path }} on {{ item.1.host }}"
+
+    - name: Create the server directories of the releases
+      ansible.builtin.file:
+        path: "{{ item.1.path }}"
+        state: directory
+        owner: "{{ item.1.owner | default(1000) | int }}"
+        group: "{{ item.1.owner | default(1000) | int }}"
+        mode: "{{ item.1.mode | default('0750') }}"
+      delegate_to: "{{ item.1.host }}"
+      loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1.path }} on {{ item.1.host }}"
+
     - name: Create the values directory
       ansible.builtin.file:
         path: /etc/kubernetes/platform

@@ -1,0 +1,532 @@
+# Elasticsearch, Kibana and the log collection (Filebeat), run by the ECK operator
+# (platform/values/eck-operator.yaml). See docs/logging.md.
+#
+# Only Kibana is reachable from the internet, at https://{{ kibana_fqdn }}. Elasticsearch stays
+# inside the cluster.
+{# The two directories of this release on the server's data volumes (platform/releases.yml). #}
+{% set hot = item.host_dirs[0] %}
+{% set warm = item.host_dirs[1] %}
+{# Upper limit for all logs together, in GiB. #}
+{% set logs_max_gb = 100 %}
+
+eck-elasticsearch:
+  fullnameOverride: elasticsearch
+  version: {{ elastic_stack_version }}
+  # The data directories are on one server and stay when the Elasticsearch resource is deleted.
+  volumeClaimDeletePolicy: DeleteOnScaledownOnly
+  # Both pods are tied to the server that holds their data, each tier has one of them: a
+  # disruption budget could only block the drain of that server, it cannot keep the cluster up.
+  podDisruptionBudget:
+    disabled: true
+  auth:
+    # The user and role of the log lifecycle job (extraObjects below).
+    fileRealm:
+      - secretName: logs-lifecycle-user
+    roles:
+      - secretName: logs-lifecycle-role
+  nodeSets:
+    # Hot tier on the NVMe drive: master, all new data, every index that is not a log (Kibana's
+    # own, data of applications).
+    - name: hot
+      count: 1
+      config:
+        node.roles: [master, data_hot, data_content, ingest, transform, remote_cluster_client]
+      podTemplate:
+        spec:
+          containers:
+            - name: elasticsearch
+              # Half of the memory becomes Java heap. Request and limit are equal on purpose.
+              resources:
+                requests:
+                  cpu: "1"
+                  memory: 8Gi
+                limits:
+                  memory: 8Gi
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            # Empty: bound to the PersistentVolume below, no provisioner involved.
+            storageClassName: ""
+            volumeName: elastic-elasticsearch-hot
+            resources:
+              requests:
+                storage: 500Gi
+    # Warm tier on the hard-disk mirror: logs older than a day.
+    - name: warm
+      count: 1
+      config:
+        node.roles: [data_warm]
+      podTemplate:
+        spec:
+          containers:
+            - name: elasticsearch
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 4Gi
+                limits:
+                  memory: 4Gi
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            storageClassName: ""
+            volumeName: elastic-elasticsearch-warm
+            resources:
+              requests:
+                storage: 500Gi
+
+eck-kibana:
+  fullnameOverride: kibana
+  version: {{ elastic_stack_version }}
+  count: 1
+  elasticsearchRef:
+    name: elasticsearch
+  config:
+    server.publicBaseUrl: https://{{ kibana_fqdn }}
+    # Nothing about this installation is reported to Elastic.
+    telemetry.optIn: false
+  # TLS ends at the ingress, like for every other website of the cluster; Kibana itself serves
+  # plain HTTP inside the cluster.
+  http:
+    tls:
+      selfSignedCertificate:
+        disabled: true
+  podTemplate:
+    spec:
+      containers:
+        - name: kibana
+          resources:
+            requests:
+              cpu: 100m
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+  ingress:
+    enabled: true
+    className: cilium
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt
+    hosts:
+      - host: {{ kibana_fqdn }}
+        path: /
+    tls:
+      enabled: true
+      secretName: kibana-tls
+
+# Filebeat on every node of the cluster, also on nodes added later: reads the logs of all
+# containers and the systemd journal of the server itself.
+eck-beats:
+  enabled: true
+  fullnameOverride: filebeat
+  version: {{ elastic_stack_version }}
+  type: filebeat
+  elasticsearchRef:
+    name: elasticsearch
+  # Lets Filebeat look up the pod, namespace and node a log line belongs to.
+  serviceAccount:
+    name: filebeat
+  clusterRole:
+    name: elastic-filebeat
+    rules:
+      - apiGroups: [""]
+        resources: [pods, nodes, namespaces]
+        verbs: [get, list, watch]
+      - apiGroups: [apps]
+        resources: [replicasets]
+        verbs: [get, list, watch]
+      - apiGroups: [batch]
+        resources: [jobs]
+        verbs: [get, list, watch]
+  clusterRoleBinding:
+    name: elastic-filebeat
+    subjects:
+      - kind: ServiceAccount
+        name: filebeat
+    roleRef:
+      kind: ClusterRole
+      name: elastic-filebeat
+      apiGroup: rbac.authorization.k8s.io
+  config:
+    # The server's name, not the pod's, is the host of every log line.
+    name: ${NODE_NAME}
+    filebeat.inputs:
+      # Logs of all containers on this node.
+      - type: filestream
+        id: containers
+        paths:
+          - /var/log/containers/*.log
+        parsers:
+          - container: ~
+        prospector:
+          scanner:
+            fingerprint.enabled: true
+            symlinks: true
+        file_identity.fingerprint: ~
+        index: logs-k8s.pods-{{ cluster_name }}
+        processors:
+          - add_kubernetes_metadata:
+              node: ${NODE_NAME}
+              matchers:
+                - logs_path:
+                    logs_path: /var/log/containers/
+      # The systemd journal of the server: kernel, sshd, kubelet, containerd, sudo, cron ...
+      # Read with the server's own journalctl (chroot), which always matches the format of its
+      # journal. On the first start the last 24 hours are taken.
+      - type: journald
+        id: host-journal
+        chroot: /hostfs
+        seek: since
+        since: -24h
+        index: logs-host.journal-{{ cluster_name }}
+    # Index template and lifecycle are set up by the logs-lifecycle job below, not by Filebeat.
+    setup.template.enabled: false
+    setup.ilm.enabled: false
+  daemonSet:
+    podTemplate:
+      spec:
+        serviceAccountName: filebeat
+        automountServiceAccountToken: true
+        terminationGracePeriodSeconds: 30
+        # Every node, whatever taint it has.
+        tolerations:
+          - operator: Exists
+        containers:
+          - name: filebeat
+            securityContext:
+              # Root: the log files and the journal of the server are readable by root only.
+              runAsUser: 0
+              capabilities:
+                add: [SYS_CHROOT]
+            env:
+              - name: NODE_NAME
+                valueFrom:
+                  fieldRef:
+                    fieldPath: spec.nodeName
+            resources:
+              requests:
+                cpu: 100m
+                memory: 200Mi
+              limits:
+                memory: 500Mi
+            volumeMounts:
+              - name: varlogcontainers
+                mountPath: /var/log/containers
+                readOnly: true
+              - name: varlogpods
+                mountPath: /var/log/pods
+                readOnly: true
+              - name: hostfs
+                mountPath: /hostfs
+                readOnly: true
+        volumes:
+          - name: varlogcontainers
+            hostPath:
+              path: /var/log/containers
+          - name: varlogpods
+            hostPath:
+              path: /var/log/pods
+          - name: hostfs
+            hostPath:
+              path: /
+
+extraObjects:
+  # The data directories on the server (created by the platform playbook from `host_dirs`).
+  # The capacity is a label only: a host path is not limited in size.
+  hotVolume: |
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: elastic-elasticsearch-hot
+    spec:
+      capacity:
+        storage: 500Gi
+      accessModes: [ReadWriteOnce]
+      storageClassName: ""
+      persistentVolumeReclaimPolicy: Retain
+      claimRef:
+        namespace: {{ item.namespace }}
+        name: elasticsearch-data-elasticsearch-es-hot-0
+      hostPath:
+        path: {{ hot.path }}
+        type: Directory
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values: [{{ hot.host }}]
+  warmVolume: |
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: elastic-elasticsearch-warm
+    spec:
+      capacity:
+        storage: 500Gi
+      accessModes: [ReadWriteOnce]
+      storageClassName: ""
+      persistentVolumeReclaimPolicy: Retain
+      claimRef:
+        namespace: {{ item.namespace }}
+        name: elasticsearch-data-elasticsearch-es-warm-0
+      hostPath:
+        path: {{ warm.path }}
+        type: Directory
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values: [{{ warm.host }}]
+
+  # Elasticsearch user of the log lifecycle job. The password is generated on the first
+  # installation and kept afterwards; it exists only in the cluster.
+  lifecycleUser: |
+{% raw %}
+    {{- $existing := lookup "v1" "Secret" .Release.Namespace "logs-lifecycle-user" }}
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: logs-lifecycle-user
+      namespace: {{ .Release.Namespace }}
+    type: kubernetes.io/basic-auth
+    data:
+      username: {{ "logs-lifecycle" | b64enc }}
+      roles: {{ "logs_lifecycle" | b64enc }}
+      {{- if and $existing $existing.data (index $existing.data "password") }}
+      password: {{ index $existing.data "password" }}
+      {{- else }}
+      password: {{ randAlphaNum 40 | b64enc }}
+      {{- end }}
+{% endraw %}
+  # What that user may do: manage lifecycle policies and index templates, and the log indices.
+  lifecycleRole: |
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: logs-lifecycle-role
+      namespace: {{ item.namespace }}
+    stringData:
+      roles.yml: |
+        logs_lifecycle:
+          cluster: [monitor, manage_ilm, manage_index_templates]
+          indices:
+            - names: ["logs-*", ".ds-logs-*"]
+              privileges: [manage]
+  lifecycleScript: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: logs-lifecycle
+      namespace: {{ item.namespace }}
+    data:
+{% raw %}
+      lifecycle.py: |
+        """Log lifecycle of this Elasticsearch, converged on every run (docs/logging.md).
+
+        1. Lifecycle policy `logs-tiered`: a log index takes new data for a day on the hot
+           tier, stays there one more day and then moves to the warm tier.
+        2. Index template `logs-tiered`: every data stream named logs-*-* uses that policy.
+        3. Size limit: while all log indices together are larger than the limit, the oldest
+           one is deleted.
+        """
+        import base64
+        import json
+        import os
+        import ssl
+        import sys
+        import urllib.error
+        import urllib.request
+
+        ES = os.environ["ES_URL"]
+        LIMIT = int(float(os.environ["LOGS_MAX_GB"]) * 0.95 * 1024**3)
+        AUTH = "Basic " + base64.b64encode(
+            (os.environ["ES_USER"] + ":" + os.environ["ES_PASSWORD"]).encode()
+        ).decode()
+        TLS = ssl.create_default_context(cafile=os.environ["ES_CA"])
+        NAME = "logs-tiered"
+        PATTERN = "logs-*-*"
+
+        POLICY = {
+            "policy": {
+                "phases": {
+                    "hot": {
+                        "actions": {
+                            "rollover": {"max_age": "1d", "max_primary_shard_size": "10gb"},
+                            "set_priority": {"priority": 100},
+                        }
+                    },
+                    "warm": {
+                        "min_age": "1d",
+                        "actions": {
+                            "forcemerge": {"max_num_segments": 1},
+                            "set_priority": {"priority": 50},
+                        },
+                    },
+                }
+            }
+        }
+        # One Elasticsearch node per tier: a replica could not be placed anywhere.
+        SETTINGS = {"index.lifecycle.name": NAME, "index.number_of_replicas": 0}
+        TEMPLATE = {
+            "index_patterns": [PATTERN],
+            # Above the built-in `logs` template (100), below those of integrations (200).
+            "priority": 150,
+            "data_stream": dict(),
+            "composed_of": ["logs@mappings", "logs@settings", "ecs@mappings"],
+            "template": {"settings": SETTINGS},
+            "_meta": {"description": "Logs: hot tier for a day, then warm (infra repository)"},
+        }
+
+
+        def call(method, path, body=None, missing_ok=False):
+            request = urllib.request.Request(
+                ES + path,
+                method=method,
+                data=None if body is None else json.dumps(body).encode(),
+                headers={"Authorization": AUTH, "Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, context=TLS, timeout=120) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as error:
+                if missing_ok and error.code == 404:
+                    return None
+                detail = error.read().decode(errors="replace")[:1000]
+                sys.exit("%s %s: HTTP %s %s" % (method, path, error.code, detail))
+
+
+        def main():
+            call("PUT", "/_ilm/policy/" + NAME, POLICY)
+            call("PUT", "/_index_template/" + NAME, TEMPLATE)
+
+            streams = (call("GET", "/_data_stream/" + PATTERN, missing_ok=True) or dict()).get(
+                "data_streams", []
+            )
+            if not streams:
+                print("no log data streams yet")
+                return
+            # A data stream created before the template existed.
+            call("PUT", "/" + PATTERN + "/_settings", SETTINGS, missing_ok=True)
+
+            write_index = dict()
+            for stream in streams:
+                names = [index["index_name"] for index in stream["indices"]]
+                for name in names:
+                    write_index[name] = name == names[-1]
+            rows = call(
+                "GET",
+                "/_cat/indices/" + ",".join(stream["name"] for stream in streams)
+                + "?format=json&bytes=b&h=index,store.size,creation.date&expand_wildcards=all",
+            )
+            indices = sorted(
+                (
+                    (int(row["creation.date"]), row["index"], int(row["store.size"] or 0))
+                    for row in rows
+                    if row["index"] in write_index
+                ),
+            )
+            total = sum(size for _, _, size in indices)
+            print("logs: %.1f GiB in %d indices, limit %.1f GiB"
+                  % (total / 1024**3, len(indices), LIMIT / 1024**3))
+            for _, name, size in indices:
+                if total <= LIMIT:
+                    break
+                if write_index[name]:
+                    continue
+                call("DELETE", "/" + name)
+                total -= size
+                print("deleted %s (%.1f GiB)" % (name, size / 1024**3))
+            if total > LIMIT:
+                # Only the indices being written to are left: start new ones, so that these
+                # can be deleted by the next run.
+                for stream in streams:
+                    call("POST", "/" + stream["name"] + "/_rollover")
+                print("still above the limit: rolled over %d data streams" % len(streams))
+
+
+        main()
+{% endraw %}
+  # Runs the script above every ten minutes. A failed run stays visible for an hour (and in the
+  # health check); the next run tries again.
+  lifecycleJob: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: logs-lifecycle
+      namespace: {{ item.namespace }}
+    spec:
+      schedule: "*/10 * * * *"
+      concurrencyPolicy: Forbid
+      successfulJobsHistoryLimit: 1
+      failedJobsHistoryLimit: 1
+      jobTemplate:
+        spec:
+          backoffLimit: 0
+          activeDeadlineSeconds: 480
+          ttlSecondsAfterFinished: 3600
+          template:
+            spec:
+              restartPolicy: Never
+              automountServiceAccountToken: false
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65534
+                runAsGroup: 65534
+                seccompProfile:
+                  type: RuntimeDefault
+              containers:
+                - name: lifecycle
+                  image: python:{{ logs_lifecycle_python_version }}
+                  command: [python3, /scripts/lifecycle.py]
+                  env:
+                    - name: PYTHONUNBUFFERED
+                      value: "1"
+                    - name: ES_URL
+                      value: https://elasticsearch-es-http.{{ item.namespace }}.svc:9200
+                    - name: ES_CA
+                      value: /ca/ca.crt
+                    - name: LOGS_MAX_GB
+                      value: "{{ logs_max_gb }}"
+                    - name: ES_USER
+                      valueFrom:
+                        secretKeyRef:
+                          name: logs-lifecycle-user
+                          key: username
+                    - name: ES_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: logs-lifecycle-user
+                          key: password
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop: [ALL]
+                  resources:
+                    requests:
+                      cpu: 10m
+                      memory: 32Mi
+                    limits:
+                      memory: 128Mi
+                  volumeMounts:
+                    - name: script
+                      mountPath: /scripts
+                      readOnly: true
+                    - name: ca
+                      mountPath: /ca
+                      readOnly: true
+              volumes:
+                - name: script
+                  configMap:
+                    name: logs-lifecycle
+                - name: ca
+                  secret:
+                    # Certificate authority of this Elasticsearch, written by the operator.
+                    secretName: elasticsearch-es-http-certs-public
