@@ -199,6 +199,7 @@
         --version {{ item.version }}
         --namespace {{ item.namespace }} --create-namespace
         --values /etc/kubernetes/platform/{{ item.name }}.yaml
+        {{ '--force-conflicts' if item.force_conflicts | default(false) else '' }}
         --wait --timeout 15m
       when: item.name not in platform_releases_held
       loop: "{{ platform_releases }}"
