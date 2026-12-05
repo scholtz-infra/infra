@@ -57,6 +57,125 @@
             extra_opts: ["--strip-components=1", "linux-{{ helm_arch }}/helm"]
             mode: "0755"
 
+    - name: Check that every host_dirs of a release is a list
+      ansible.builtin.assert:
+        that:
+          - item.host_dirs is sequence
+          - item.host_dirs is not string
+          - item.host_dirs is not mapping
+        fail_msg: "platform/releases.yml, release {{ item.name }}: `host_dirs` is a list of directories"
+        quiet: true
+      when: item.host_dirs is defined
+      loop: "{{ platform_releases }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Directories of a release on a server's data volume (`host_dirs` in platform/releases.yml).
+    # Only created below a data volume of that server (host_vars, docs/storage.md).
+    - name: Validate the server directories of the releases
+      vars:
+        platform_dir_mounts: >-
+          {{ (hostvars.get(item.1.host, {}).storage_arrays | default([])
+              + hostvars.get(item.1.host, {}).storage_partitions | default([]))
+             | map(attribute='mount') | map('regex_escape') | join('|') }}
+      ansible.builtin.assert:
+        that:
+          - item.1 is mapping
+          - item.1.host is defined
+          - item.1.host is string
+          - item.1.host in groups['k8s_cluster']
+          - platform_dir_mounts | length > 0
+          - item.1.path is defined
+          - item.1.path is string
+          - item.1.path is match('^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$')
+          - item.1.path is match('^(' ~ platform_dir_mounts ~ ')/')
+          - item.1.owner | default(1000) | int > 0
+          - item.1.mode | default('0750') is string
+          - item.1.mode | default('0750') is match('^0[0-7]{3}$')
+        fail_msg: >-
+          platform/releases.yml, release {{ item.0.name }}: a `host_dirs` entry needs `host` (a
+          server of the inventory) and `path` below one of that server's data volumes; `owner`
+          is a numeric user id other than root, `mode` a quoted octal mode.
+        quiet: true
+      loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1.path | default('?') }}"
+
+    # Two entries for one directory could disagree about its owner or mode.
+    - name: Check that no server directory of a release is listed twice
+      vars:
+        platform_dir_keys: >-
+          {{ platform_releases | subelements('host_dirs', skip_missing=True)
+             | map(attribute='1') | map(attribute='host')
+             | zip(platform_releases | subelements('host_dirs', skip_missing=True)
+                   | map(attribute='1') | map(attribute='path'))
+             | map('join', ':') | list }}
+      ansible.builtin.assert:
+        that: platform_dir_keys | unique | length == platform_dir_keys | length
+        fail_msg: "platform/releases.yml: the same server and path are listed more than once in `host_dirs`"
+        quiet: true
+
+    # A data volume that is not mounted, a server that does not answer or a directory that
+    # cannot be created must not keep the rest of the platform from being installed. The two
+    # tasks below therefore go on after an error (which stays visible in the log); the releases
+    # concerned are left out further down, and the run fails at the very end.
+    #
+    # Without the mount check a directory would be created on the system disk while the data
+    # volume is not mounted, and the application would fill the system disk.
+    - name: Check that the data volume of each directory is mounted
+      # Longest mount point first, so that a volume mounted below another one is checked
+      # itself (reverse order puts /mnt/a/b before /mnt/a).
+      vars:
+        platform_dir_mounts: >-
+          {{ (hostvars[item.1.host].storage_arrays | default([])
+              + hostvars[item.1.host].storage_partitions | default([]))
+             | map(attribute='mount') | sort | reverse | map('regex_escape') | join('|') }}
+      ansible.builtin.command:
+        argv:
+          - findmnt
+          - -n
+          - "{{ item.1.path | regex_search('^(' ~ platform_dir_mounts ~ ')(?=/)') }}"
+      delegate_to: "{{ item.1.host }}"
+      changed_when: false
+      check_mode: false
+      ignore_errors: true
+      ignore_unreachable: true
+      register: platform_dir_mount_checks
+      loop: "{{ platform_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1.path }} on {{ item.1.host }}"
+
+    - name: Create the server directories of the releases
+      ansible.builtin.file:
+        path: "{{ item.item.1.path }}"
+        state: directory
+        owner: "{{ item.item.1.owner | default(1000) | int }}"
+        group: "{{ item.item.1.owner | default(1000) | int }}"
+        mode: "{{ item.item.1.mode | default('0750') }}"
+      delegate_to: "{{ item.item.1.host }}"
+      when:
+        - not (item.failed | default(false))
+        - not (item.unreachable | default(false))
+      ignore_errors: true
+      ignore_unreachable: true
+      register: platform_dir_creations
+      loop: "{{ platform_dir_mount_checks.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.0.name }}: {{ item.item.1.path }} on {{ item.item.1.host }}"
+
+    - name: Remember the releases whose directories are missing
+      vars:
+        platform_dir_checked: "{{ platform_dir_mount_checks.results | default([]) }}"
+        platform_dir_created: "{{ platform_dir_creations.results | default([]) }}"
+      ansible.builtin.set_fact:
+        platform_releases_held: >-
+          {{ ((platform_dir_checked | selectattr('failed', 'defined') | selectattr('failed') | list
+               + platform_dir_checked | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+              | map(attribute='item.0.name') | list
+              + (platform_dir_created | selectattr('failed', 'defined') | selectattr('failed') | list
+                 + platform_dir_created | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+              | map(attribute='item.item.0.name') | list) | unique }}
+
     - name: Create the values directory
       ansible.builtin.file:
         path: /etc/kubernetes/platform
@@ -68,6 +187,7 @@
         src: "{{ playbook_dir }}/../platform/values/{{ item.name }}.yaml"
         dest: "/etc/kubernetes/platform/{{ item.name }}.yaml"
         mode: "0600"
+      when: item.name not in platform_releases_held
       loop: "{{ platform_releases }}"
       loop_control:
         label: "{{ item.name }}"
@@ -80,10 +200,22 @@
         --namespace {{ item.namespace }} --create-namespace
         --values /etc/kubernetes/platform/{{ item.name }}.yaml
         --wait --timeout 15m
+      when: item.name not in platform_releases_held
       loop: "{{ platform_releases }}"
       loop_control:
         label: "{{ item.name }} {{ item.version }}"
       changed_when: true
+
+    # The network policies further down are written for every platform namespace.
+    - name: Create the namespace of a release that was left out
+      ansible.builtin.command: kubectl create namespace {{ item.namespace }}
+      register: platform_held_namespace
+      changed_when: platform_held_namespace.rc == 0
+      failed_when: platform_held_namespace.rc != 0 and 'AlreadyExists' not in platform_held_namespace.stderr
+      when: item.name in platform_releases_held
+      loop: "{{ platform_releases }}"
+      loop_control:
+        label: "{{ item.namespace }}"
 
     - name: Wait for all nodes to be Ready
       ansible.builtin.command: kubectl wait --for=condition=Ready nodes --all --timeout=300s
@@ -167,3 +299,33 @@
       changed_when: >-
         'created' in platform_network.stdout or 'configured' in platform_network.stdout
         or 'pruned' in platform_network.stdout
+
+    # Helm only waits until the operator has accepted the resources, not for the pods the
+    # operator creates from them; and the operator reaches Elasticsearch only once the network
+    # policies above are applied (docs/logging.md). First the version, so that the state of
+    # the pods from before an upgrade does not count. Elasticsearch is not asked for "green":
+    # an index of an application that wants a replica is "yellow" for good with one node.
+    # Filebeat only for its version: with one node down its health is not "green" either.
+    - name: Wait for Elasticsearch, Kibana and Filebeat
+      ansible.builtin.command: >-
+        kubectl -n {{ item.0.namespace }} wait --for=jsonpath='{{ item.1.field }}'={{ item.1.value }}
+        {{ item.1.resources }} --timeout=900s
+      changed_when: false
+      when: item.0.name not in platform_releases_held
+      loop: >-
+        {{ platform_releases | selectattr('name', 'eq', 'elastic') | list | product([
+             {'field': '{.status.version}', 'value': elastic_stack_version,
+              'resources': 'elasticsearch/elasticsearch kibana/kibana beat/filebeat'},
+             {'field': '{.status.phase}', 'value': 'Ready', 'resources': 'elasticsearch/elasticsearch'},
+             {'field': '{.status.health}', 'value': 'green', 'resources': 'kibana/kibana'},
+           ]) | list }}
+      loop_control:
+        label: "{{ item.1.resources }}: {{ item.1.field }} = {{ item.1.value }}"
+
+    - name: Fail when a release was left out
+      ansible.builtin.fail:
+        msg: >-
+          Not installed or updated, because a directory on a server's data volume is missing
+          (see the failed tasks above; docs/storage.md): {{ platform_releases_held | join(', ') }}.
+          Everything else was applied.
+      when: platform_releases_held | length > 0

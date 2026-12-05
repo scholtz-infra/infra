@@ -19,6 +19,8 @@ Platform apps are Helm releases listed in `platform/releases.yml`, installed in 
    Keep it minimal, comment every non-default choice.
 4. Storage: `longhorn` for data that must survive a server loss, `local-path` when the
    application replicates itself and needs raw disk speed (pods are then pinned to their node).
+   A directory on a server's data volume (`/mnt/...`, `docs/storage.md`): `host_dirs` at the
+   release plus a `hostPath` PersistentVolume in the values (example: `elastic`).
 5. Secrets (passwords): never in the values file. Add it as a repository secret
    (the owner does this), pass it to the playbook as an environment variable in
    `.github/workflows/ansible.yml`, and create the Kubernetes Secret from Ansible with

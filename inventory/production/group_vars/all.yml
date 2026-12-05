@@ -37,6 +37,8 @@ dashboard_fqdn: dashboard.k8s.biatec.io
 grafana_fqdn: grafana.k8s.biatec.io
 # Public name of the Vault web UI and API (docs/vault.md). Must resolve to the load balancer.
 vault_fqdn: vault.k8s.biatec.io
+# Public name of Kibana (docs/logging.md). Must resolve to the load balancer.
+kibana_fqdn: kibana.k8s.biatec.io
 
 pod_cidr: 10.244.0.0/16
 service_cidr: 10.96.0.0/12

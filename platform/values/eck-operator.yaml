@@ -1,0 +1,7 @@
+# Elastic Cloud on Kubernetes: the operator that turns the Elasticsearch, Kibana and Beat
+# resources of the `elastic` release (platform/values/elastic.yaml) into running pods, and
+# installs their resource definitions. See docs/logging.md.
+
+# Nothing about this installation is reported to Elastic.
+telemetry:
+  disabled: true

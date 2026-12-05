@@ -12,7 +12,7 @@ merged pull requests (with the review findings left open, in their comments) and
 | Servers (Ubuntu, Hetzner dedicated) | Ansible roles | `roles/base`, `roles/firewall`, `roles/diskhealth` |
 | Data volumes on the servers (`/mnt/...`) | Ansible | `roles/storage`, `inventory/production/host_vars/`, `playbooks/storage.yml`, `docs/storage.md` |
 | Kubernetes (vanilla, kubeadm, stacked etcd) | Ansible | `roles/containerd`, `roles/apilb`, `roles/kubernetes`, `playbooks/site.yml` |
-| In-cluster platform (Cilium incl. ingress, cert-manager, Longhorn, local-path, Headlamp dashboard, monitoring with Prometheus, Alertmanager and Grafana, Vault, later Redis etc.) | Helm, driven by Ansible | `platform/releases.yml`, `platform/values/`, `playbooks/platform.yml` |
+| In-cluster platform (Cilium incl. ingress, cert-manager, Longhorn, local-path, Headlamp dashboard, monitoring with Prometheus, Alertmanager and Grafana, Vault, logs with Elasticsearch, Kibana and Filebeat, later Redis etc.) | Helm, driven by Ansible | `platform/releases.yml`, `platform/values/`, `playbooks/platform.yml` |
 | Application secrets (HashiCorp Vault, synced into Kubernetes Secrets) | Helm; initialised, unsealed and configured by Ansible | `playbooks/tasks/vault-*.yml`, `playbooks/vault-import.yml`, `docs/vault.md` |
 | Vault snapshots (local, every 6 hours, encrypted by Vault) | systemd timer on the control-plane nodes | `roles/vaultbackup`, `docs/vault.md` |
 | Access for application repositories | GitHub OIDC + RBAC | `platform/tenants.yml`, `docs/app-deploy.md` |
@@ -74,7 +74,9 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   and `local-path` (node-local disk, fastest, pod is pinned to its node). The data volumes of
   a server (`/mnt/...`, `docs/storage.md`) have no StorageClass: an application of the `config`
   repository gets a directory there through a `hostPath` PersistentVolume with a node affinity
-  for that server (`docs/apps.md`). Never pin such a pod with `spec.nodeName`.
+  for that server (`docs/apps.md`). A platform release does the same with `host_dirs` in
+  `platform/releases.yml` (Elasticsearch, `docs/logging.md`). Never pin such a pod with
+  `spec.nodeName`.
 - **Server access**: Ansible logs in as the unprivileged user `infra` (key only, no password)
   and becomes root with passwordless sudo. Root login over SSH, with a key or with the
   root password, stays possible as the owner's last resort (`PermitRootLogin yes`,

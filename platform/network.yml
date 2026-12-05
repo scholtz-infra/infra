@@ -20,6 +20,10 @@ network_allow:
   - to: vault
     from: vault-secrets-operator
     ports: [8200]
+  # The operator manages Elasticsearch through its API (docs/logging.md).
+  - to: elastic
+    from: elastic-system
+    ports: [9200]
 # - to: redis
 #   from: my-app
 #   ports: [6379]
@@ -30,4 +34,5 @@ network_web:
   - headlamp # dashboard, docs/dashboard.md
   - monitoring # Grafana, docs/monitoring.md
   - vault # Vault web UI and API, docs/vault.md
+  - elastic # Kibana, docs/logging.md
 # - my-app

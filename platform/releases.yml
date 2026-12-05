@@ -1,6 +1,11 @@
 # Helm releases that make up the platform, installed in this order by playbooks/platform.yml.
 # To add an infrastructure application (Redis, ...): add an entry here plus a values file in
 # platform/values/<name>.yaml (a Jinja template, inventory variables are available).
+#
+# `host_dirs` (optional) lists directories the release needs on a data volume of a server
+# (docs/storage.md): {host, path, owner (numeric user id, default 1000), mode (default "0750")}.
+# They are created before the release is installed; the values file reads them as
+# `item.host_dirs`.
 platform_releases:
   - name: cilium
     namespace: kube-system
@@ -55,6 +60,43 @@ platform_releases:
     chart: vault-secrets-operator
     # renovate: datasource=helm registryUrl=https://helm.releases.hashicorp.com depName=vault-secrets-operator
     version: "2.0.0"
+
+  # Operator that runs Elasticsearch, Kibana and Filebeat from the resources of the `elastic`
+  # release below (docs/logging.md).
+  - name: eck-operator
+    namespace: elastic-system
+    repo: https://helm.elastic.co
+    chart: eck-operator
+    # renovate: datasource=helm registryUrl=https://helm.elastic.co depName=eck-operator
+    version: "3.5.0"
+
+  # Elasticsearch, Kibana and the log collection of the cluster and its servers
+  # (docs/logging.md). Elasticsearch runs on the server that holds these directories.
+  - name: elastic
+    namespace: elastic
+    repo: https://helm.elastic.co
+    chart: eck-stack
+    # renovate: datasource=helm registryUrl=https://helm.elastic.co depName=eck-stack
+    version: "0.20.0"
+    host_dirs:
+      # Hot tier: logs of the last day, and every index that is not a log.
+      - host: s-01-de
+        path: /mnt/nvme1/elasticsearch-hot
+        owner: 1000
+      # Warm tier: logs older than a day.
+      - host: s-01-de
+        path: /mnt/14TB/elasticsearch-warm
+        owner: 1000
+
+# Version of Elasticsearch, Kibana and Filebeat (platform/values/elastic.yaml). Read the upgrade
+# notes of the Elastic Stack before a minor or major bump, and keep it within what the
+# eck-operator version above supports. Renovate watches the Elasticsearch image only: before
+# merging, check that the Kibana and Filebeat images of the same version are published.
+# renovate: datasource=docker depName=docker.elastic.co/elasticsearch/elasticsearch
+elastic_stack_version: "9.5.7"
+# Image of the job that sets up the log lifecycle and keeps the logs below their size limit.
+# renovate: datasource=docker depName=python
+logs_lifecycle_python_version: "3.14.10-alpine"
 
 # renovate: datasource=github-releases depName=helm/helm extractVersion=^v(?<version>.+)$
 helm_version: "4.3.2"
