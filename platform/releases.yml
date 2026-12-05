@@ -92,7 +92,7 @@ platform_releases:
 # notes of the Elastic Stack before a minor or major bump, and keep it within what the
 # eck-operator version above supports.
 # renovate: datasource=docker depName=docker.elastic.co/elasticsearch/elasticsearch
-elastic_stack_version: "9.5.8"
+elastic_stack_version: "9.5.7"
 # Image of the job that sets up the log lifecycle and keeps the logs below their size limit.
 # renovate: datasource=docker depName=python
 logs_lifecycle_python_version: "3.14.10-alpine"

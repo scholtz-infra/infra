@@ -37,8 +37,11 @@ Elasticsearch has two nodes, both on `s-01-de`:
   the size of all log indices and deletes the oldest ones while the sum is above 95 GB. There is
   no limit by age: with few logs they are kept for a long time (at most 400 daily indices,
   about 200 days with the two streams above).
-- Both rules apply to every data stream named `logs-*-*`, also to one you add yourself. They do
-  not apply to any other index: data of applications is not counted and never deleted.
+- Both rules apply to every data stream named `logs-*-*`, also to one you add yourself. A
+  stream that has an index template of its own (OpenTelemetry `logs-*.otel-*`, integrations)
+  keeps its own lifecycle and stays on the NVMe tier, but it counts toward the 100 GB and its
+  oldest indices are deleted like the others. The rules do not apply to any other index: data
+  of applications is not counted and never deleted.
 - There are no replicas: each tier has one node. The NVMe directory has no redundancy
   (`docs/storage.md`) and also holds the directory of all indices: losing that drive loses
   this Elasticsearch as a whole, in practice also the older logs on the hard disks. Data that
@@ -99,7 +102,8 @@ Elasticsearch runs only on the server that holds its directories. While that ser
 drained or restarted (OS patching), Elasticsearch and Kibana are down; Filebeat keeps its
 position and sends what it missed afterwards.
 
-Filebeat reads the journal with the server's own `journalctl` and remembers its position in
+Filebeat reads the journal with the server's own `journalctl` (a small wrapper starts it with
+the server's loader and libraries, mounted read-only) and remembers its position in
 `/var/lib/elastic/filebeat/` on each server.
 
 Checks when something is missing:

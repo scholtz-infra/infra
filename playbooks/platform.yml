@@ -77,6 +77,7 @@
           - item.1.path is match('^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$')
           - item.1.path is match('^(' ~ platform_dir_mounts ~ ')/')
           - item.1.owner | default(1000) | int > 0
+          - item.1.mode | default('0750') is string
           - item.1.mode | default('0750') is match('^0[0-7]{3}$')
         fail_msg: >-
           platform/releases.yml, release {{ item.0.name }}: a `host_dirs` entry needs `host` (a
