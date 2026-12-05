@@ -196,6 +196,10 @@ eck-beats:
     # Index template and lifecycle are set up by the logs-lifecycle job below, not by Filebeat.
     setup.template.enabled: false
     setup.ilm.enabled: false
+    # Filebeat's own syscall filter is inherited by journalctl-wrapper and the server's
+    # journalctl and keeps them from starting. The container gets the container runtime's
+    # standard filter instead (securityContext below).
+    seccomp.enabled: false
   daemonSet:
     podTemplate:
       spec:
@@ -210,6 +214,8 @@ eck-beats:
             securityContext:
               # Root: the log files and the journal of the server are readable by root only.
               runAsUser: 0
+              seccompProfile:
+                type: RuntimeDefault
             env:
               - name: NODE_NAME
                 valueFrom:

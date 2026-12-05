@@ -108,7 +108,9 @@ older lines within hours.
 
 Filebeat reads the journal with the server's own `journalctl` (a small wrapper starts it with
 the server's loader and libraries, mounted read-only) and remembers its position in
-`/var/lib/elastic/filebeat/` on each server.
+`/var/lib/elastic/filebeat/` on each server. Filebeat's own syscall filter is switched off on
+purpose: journalctl inherits it and cannot start under it. The container runs under the
+container runtime's standard filter (`RuntimeDefault`) instead.
 
 Checks when something is missing:
 
