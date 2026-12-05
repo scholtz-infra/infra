@@ -19,7 +19,7 @@ There is no StorageClass on these mount points: Kubernetes never puts a volume t
 An application of the `config` repository gets a directory on one of them through a
 PersistentVolume that is tied to this server ([apps.md](apps.md), "Data on a server's own
 disk"). Which directories exist, and for what, is written in the `config` repository
-(`helm.yml`), not here.
+(`namespaces.yml` and `helm.yml`), not here.
 
 ## How the playbook works
 

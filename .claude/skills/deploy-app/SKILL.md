@@ -30,10 +30,12 @@ pull requests and issues.
 
 ## An application that comes as a Helm chart, or needs a server's data disk
 
-List it in `~/config/helm.yml` (`docs/apps.md`, "Helm releases"); the namespace still goes into
-`namespaces.yml`. Data on `/mnt/...` of one server: `host_dirs` for the directory, and a chart
-that creates a `hostPath` PersistentVolume with a node affinity plus a claim bound to it
-(`hostPath.type: Directory`, never `spec.nodeName`). Such a workload has no failover and is
+A chart is listed in `~/config/helm.yml` (`docs/apps.md`, "Helm releases"); the namespace still
+goes into `namespaces.yml`. Data on `/mnt/...` of one server: `host_dirs` for the directory (at
+the release in `helm.yml`, or at the namespace in `namespaces.yml` when the application is
+plain manifests), and a chart or manifest that creates a `hostPath` PersistentVolume with a
+node affinity plus a claim bound to it (`hostPath.type: Directory`, never `spec.nodeName`;
+example in `docs/apps.md`). Such a workload has no failover and is
 `Pending` while its server is drained: say so to the owner. The playbook does not wait for the
 pods; check them afterwards.
 

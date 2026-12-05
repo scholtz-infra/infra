@@ -2,14 +2,16 @@
 # The `Run playbook` workflow checks that repository out next to this one and passes its path in
 # CONFIG_DIR. Layout of the configuration repository:
 #
-#   namespaces.yml          which namespaces exist, which receive web traffic, who may connect
+#   namespaces.yml          which namespaces exist, which receive web traffic, who may connect,
+#                           and the directories their manifests need on a server
 #   apps/<namespace>/       Kubernetes manifests of that namespace (*.yaml, *.yml, *.json)
 #   helm.yml                optional: Helm releases, and the directories they need on a server
 #
 # Per namespace this playbook creates the namespace itself, the login the Vault Secrets Operator
 # uses for it (docs/vault.md) and its network policies, then applies the manifests. After that
-# it creates the server directories listed in helm.yml and installs or upgrades the Helm
-# releases. Nothing is ever deleted except network policies that are no longer listed.
+# it creates the server directories listed in namespaces.yml and helm.yml and installs or
+# upgrades the Helm releases. Nothing is ever deleted except network policies that are no
+# longer listed.
 #
 # The workflow log of this repository is public: manifest contents never appear in it, only
 # namespace names and the names of changed objects.
@@ -50,10 +52,13 @@
           - item.public_ports | default([]) | select('integer') | reject('ge', 1) | list | length == 0
           - item.public_ports | default([]) | select('integer') | reject('le', 65535) | list | length == 0
           - item.allow_from | default([]) | rejectattr('namespace', 'string') | list | length == 0
+          - item.host_dirs | default([]) is sequence
+          - item.host_dirs | default([]) is not string
+          - item.host_dirs | default([]) is not mapping
         fail_msg: >-
           namespaces.yml: every entry needs a valid `name` that is not a platform or tenant
           namespace; `web` is true or false; `public_ports` is a list of port numbers; every
-          `allow_from` entry needs a `namespace`.
+          `allow_from` entry needs a `namespace`; `host_dirs` is a list.
         quiet: true
       loop: "{{ apps_namespaces }}"
       loop_control:
@@ -209,8 +214,16 @@
         fail_msg: "helm.yml lists a release name twice"
         quiet: true
 
+    # Directories on a server's data volume: `host_dirs` of a namespace (for its manifests) and
+    # of a Helm release, handled alike. Each pair is (namespace or release, directory).
+    - name: Remember the server directories
+      ansible.builtin.set_fact:
+        apps_host_dirs: >-
+          {{ (apps_namespaces | subelements('host_dirs', skip_missing=True))
+             + (apps_helm_releases | subelements('host_dirs', skip_missing=True)) }}
+
     # A directory is only created below a data volume of that server (host_vars, docs/storage.md).
-    - name: Validate the server directories of the Helm releases
+    - name: Validate the server directories
       vars:
         apps_dir_mounts: >-
           {{ (hostvars.get(item.1.host, {}).storage_arrays | default([])
@@ -226,11 +239,11 @@
           - item.1.owner | default(1000) | int > 0
           - item.1.mode | default('0750') is match('^0[0-7]{3}$')
         fail_msg: >-
-          helm.yml: a `host_dirs` entry needs `host` (a server of the inventory) and `path`
-          below one of that server's data volumes; `owner` is a numeric user id other than root,
-          `mode` a quoted octal mode.
+          namespaces.yml, helm.yml: a `host_dirs` entry needs `host` (a server of the inventory)
+          and `path` below one of that server's data volumes; `owner` is a numeric user id other
+          than root, `mode` a quoted octal mode.
         quiet: true
-      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop: "{{ apps_host_dirs }}"
       loop_control:
         label: "{{ item.0.name }} on {{ item.1.host | default('?') }}"
 
@@ -250,11 +263,11 @@
       delegate_to: "{{ item.1.host }}"
       changed_when: false
       check_mode: false
-      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop: "{{ apps_host_dirs }}"
       loop_control:
         label: "{{ item.0.name }} on {{ item.1.host }}"
 
-    - name: Create the server directories of the Helm releases
+    - name: Create the server directories
       ansible.builtin.file:
         path: "{{ item.1.path }}"
         state: directory
@@ -262,7 +275,7 @@
         group: "{{ item.1.owner | default(1000) | int }}"
         mode: "{{ item.1.mode | default('0750') }}"
       delegate_to: "{{ item.1.host }}"
-      loop: "{{ apps_helm_releases | subelements('host_dirs', skip_missing=True) }}"
+      loop: "{{ apps_host_dirs }}"
       loop_control:
         label: "{{ item.0.name }} on {{ item.1.host }}"
 
