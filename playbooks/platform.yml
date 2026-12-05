@@ -96,11 +96,13 @@
     # Without the mount check a directory would be created on the system disk while the data
     # volume is not mounted, and the application would fill the system disk.
     - name: Check that the data volume of each directory is mounted
+      # Longest mount point first, so that a volume mounted below another one is checked
+      # itself (reverse order puts /mnt/a/b before /mnt/a).
       vars:
         platform_dir_mounts: >-
           {{ (hostvars[item.1.host].storage_arrays | default([])
               + hostvars[item.1.host].storage_partitions | default([]))
-             | map(attribute='mount') | map('regex_escape') | join('|') }}
+             | map(attribute='mount') | sort | reverse | map('regex_escape') | join('|') }}
       ansible.builtin.command:
         argv:
           - findmnt

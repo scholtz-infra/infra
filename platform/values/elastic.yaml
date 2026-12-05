@@ -319,8 +319,6 @@ extraObjects:
                   operator: In
                   values: [{{ warm.host }}]
 
-  # Elasticsearch user of the log lifecycle job. The password is generated on the first
-  # installation and kept afterwards; it exists only in the cluster.
   # Runs the server's journalctl with the server's dynamic loader and libraries, inside the
   # Filebeat container. journalctl thereby always matches the journal format of the server,
   # without a chroot: a chroot would need the server's /proc (systemd 259 and newer).
@@ -336,14 +334,19 @@ extraObjects:
         set -eu
         host=/hostfs
         arch=$(uname -m)
-        for loader in "$host/usr/lib64/ld-linux-x86-64.so.2" "$host/usr/lib/ld-linux-aarch64.so.1"; do
-          if [ -e "$loader" ]; then
-            exec "$loader" --library-path "$host/usr/lib/$arch-linux-gnu/systemd:$host/usr/lib/$arch-linux-gnu" \
+        lib="$host/usr/lib/$arch-linux-gnu"
+        # The loader itself, not one of the symbolic links to it (/lib64/...): such a link may
+        # point to an absolute path, which would be looked up in the container.
+        for loader in "$lib/ld-linux-x86-64.so.2" "$lib/ld-linux-aarch64.so.1"; do
+          if [ -f "$loader" ] && [ ! -L "$loader" ]; then
+            exec "$loader" --library-path "$lib/systemd:$lib" \
               "$host/usr/bin/journalctl" "$@"
           fi
         done
-        echo "journalctl-wrapper: no dynamic loader of the server below $host/usr" >&2
+        echo "journalctl-wrapper: no dynamic loader of the server in $lib" >&2
         exit 1
+  # Elasticsearch user of the log lifecycle job. The password is generated on the first
+  # installation and kept afterwards; it exists only in the cluster.
   lifecycleUser: |
 {% raw %}
     {{- $existing := lookup "v1" "Secret" .Release.Namespace "logs-lifecycle-user" }}
