@@ -167,9 +167,10 @@ spec:
               values: [s-01-de]
 ```
 
-When the data volume is not mounted, or its server does not answer, the directory is not
-created and the manifests of that namespace, or that release, are left out of the run:
-everything else is applied, and the run ends as failed and names what was left out. A wrong
+When the data volume is not mounted, its server does not answer or the directory cannot be
+created, the application is left out of the run as a whole: the manifests of its namespace
+and every release in that namespace. Everything else is applied, and the run ends as failed
+and names what was left out. A wrong
 entry (unknown server, path outside a data volume) stops the run before anything is applied.
 
 `claimRef` reserves the volume for the claim of its namespace; without it any claim in the

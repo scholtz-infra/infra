@@ -192,12 +192,18 @@
       ansible.builtin.assert:
         that: apps_dir_keys | unique | length == apps_dir_keys | length
         fail_msg: >-
-          namespaces.yml, helm.yml: listed more than once in `host_dirs`:
-          {% for key in apps_dir_keys | unique %}{% if apps_dir_keys | select('eq', key) | list | length > 1 %}{{ key }} {% endif %}{% endfor %}
+          The same server and path are listed more than once in `host_dirs`:
+          {% for entry in apps_host_dirs | default([]) %}{% if apps_dir_keys | select('eq', entry.dir.host ~ ':' ~ entry.dir.path)
+          | list | length > 1 %}{{ entry.source }}; {% endif %}{% endfor %}
         quiet: true
 
-    # Without this check a directory would be created on the system disk while the data volume
-    # is not mounted, and the application would fill the system disk.
+    # A data volume that is not mounted, a server that does not answer or a directory that
+    # cannot be created must not keep the other applications from being deployed. The two tasks
+    # below therefore go on after an error (which stays visible in the log); the namespaces and
+    # releases concerned are left out further down, and the run fails at the very end.
+    #
+    # Without the mount check a directory would be created on the system disk while the data
+    # volume is not mounted, and the application would fill the system disk.
     - name: Check that the data volume of each directory is mounted
       vars:
         apps_dir_mounts: >-
@@ -212,34 +218,21 @@
       delegate_to: "{{ item.dir.host }}"
       changed_when: false
       check_mode: false
-      # judged below: a missing volume holds back its own namespaces and releases, not the run
-      failed_when: false
+      ignore_errors: true
       ignore_unreachable: true
       register: apps_dir_mount_checks
       loop: "{{ apps_host_dirs | default([]) }}"
       loop_control:
         label: "{{ item.source }} on {{ item.dir.host }}"
 
-    # A data volume that is not mounted (or a server that does not answer) must not keep the
-    # other applications from being deployed: only the namespaces and releases that keep data
-    # there are left out, and the run fails at the very end, naming them.
     - name: Remember the directories whose data volume is missing
       vars:
-        apps_dir_checks: "{{ apps_dir_mount_checks.results | default([]) }}"
-        apps_dir_checks_ok: "{{ apps_dir_checks | selectattr('rc', 'defined') | selectattr('rc', 'eq', 0) | list }}"
+        apps_dir_results: "{{ apps_dir_mount_checks.results | default([]) }}"
       ansible.builtin.set_fact:
-        apps_dirs_mounted: "{{ apps_dir_checks_ok | map(attribute='item') | list }}"
-        apps_dirs_missing: >-
-          {{ (apps_dir_checks | rejectattr('rc', 'defined') | list
-              + apps_dir_checks | selectattr('rc', 'defined') | rejectattr('rc', 'eq', 0) | list)
+        apps_dirs_unmounted: >-
+          {{ (apps_dir_results | selectattr('failed', 'defined') | selectattr('failed') | list
+              + apps_dir_results | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
              | map(attribute='item') | list }}
-
-    - name: Remember the namespaces and releases that are left out
-      ansible.builtin.set_fact:
-        apps_blocked_namespaces: >-
-          {{ apps_dirs_missing | selectattr('kind', 'eq', 'namespace') | map(attribute='name') | unique | list }}
-        apps_blocked_releases: >-
-          {{ apps_dirs_missing | selectattr('kind', 'eq', 'release') | map(attribute='name') | unique | list }}
 
     - name: Create the server directories
       ansible.builtin.file:
@@ -249,9 +242,44 @@
         group: "{{ item.dir.owner | default(1000) | int }}"
         mode: "{{ item.dir.mode | default('0750') }}"
       delegate_to: "{{ item.dir.host }}"
-      loop: "{{ apps_dirs_mounted }}"
+      when: item not in apps_dirs_unmounted
+      ignore_errors: true
+      ignore_unreachable: true
+      register: apps_dir_creations
+      loop: "{{ apps_host_dirs | default([]) }}"
       loop_control:
         label: "{{ item.source }} on {{ item.dir.host }}"
+
+    - name: Remember the directories that are missing
+      vars:
+        apps_dir_results: "{{ apps_dir_creations.results | default([]) }}"
+      ansible.builtin.set_fact:
+        apps_dirs_missing: >-
+          {{ apps_dirs_unmounted
+             + (apps_dir_results | selectattr('failed', 'defined') | selectattr('failed') | list
+                + apps_dir_results | selectattr('unreachable', 'defined') | selectattr('unreachable') | list)
+               | map(attribute='item') | list }}
+
+    # An application is left out as a whole: the manifests of a namespace also when the
+    # directory of one of its releases is missing, a release also when a directory of its
+    # namespace is missing.
+    - name: Remember the namespaces and releases that are left out
+      vars:
+        apps_missing_releases: >-
+          {{ apps_dirs_missing | selectattr('kind', 'eq', 'release') | map(attribute='name') | unique | list }}
+      ansible.builtin.set_fact:
+        apps_blocked_namespaces: >-
+          {{ (apps_dirs_missing | selectattr('kind', 'eq', 'namespace') | map(attribute='name') | list
+              + apps_helm_releases | selectattr('name', 'in', apps_missing_releases) | map(attribute='namespace') | list)
+             | unique | list }}
+
+    - name: Say what is left out
+      ansible.builtin.debug:
+        msg: >-
+          A directory on a data volume is missing (see the errors above). Left out of this run,
+          with all manifests and releases of their namespace:
+          {{ apps_dirs_missing | map(attribute='source') | unique | join('; ') }}
+      when: apps_dirs_missing | length > 0
 
     - name: Look for the manifests of each namespace
       ansible.builtin.stat:
@@ -389,14 +417,16 @@
       loop: "{{ apps_helm_releases }}"
       loop_control:
         label: "{{ item.namespace }}/{{ item.name }} {{ item.chart }} {{ item.version }}"
-      when: item.name not in apps_blocked_releases
+      when: item.namespace not in apps_blocked_namespaces
       changed_when: true
 
-    - name: Fail when a data volume was missing
+    - name: Fail when a directory on a data volume was missing
       ansible.builtin.assert:
         that: apps_dirs_missing | length == 0
         fail_msg: >-
-          The data volume of a directory is not mounted, or its server did not answer
-          (docs/storage.md). Left out, everything else was applied:
+          A directory on a data volume is missing: the volume is not mounted, its server did
+          not answer, or the directory could not be created (the error is further up;
+          docs/storage.md). Everything else was applied. Left out, with all manifests and
+          releases of their namespace:
           {{ apps_dirs_missing | map(attribute='source') | unique | join('; ') }}
         quiet: true
