@@ -35,13 +35,14 @@ Elasticsearch has two nodes, both on `s-01-de`:
   between one and two days. This is the lifecycle policy `logs-tiered`.
 - **All logs together stay below 100 GB.** Every ten minutes the job `logs-lifecycle` adds up
   the size of all log indices and deletes the oldest ones while the sum is above 95 GB. There is
-  no limit by age: with few logs they are kept for a long time.
+  no limit by age: with few logs they are kept for a long time (at most 400 daily indices,
+  about 200 days with the two streams above).
 - Both rules apply to every data stream named `logs-*-*`, also to one you add yourself. They do
   not apply to any other index: data of applications is not counted and never deleted.
-- There are no replicas: each tier has one node. The hard-disk tier survives the loss of one
-  disk, the NVMe directory does not (`docs/storage.md`): losing that drive loses the newest
-  logs and everything else stored in Elasticsearch. Data that matters needs a snapshot
-  repository first; none is set up.
+- There are no replicas: each tier has one node. The NVMe directory has no redundancy
+  (`docs/storage.md`) and also holds the directory of all indices: losing that drive loses
+  this Elasticsearch as a whole, in practice also the older logs on the hard disks. Data that
+  matters needs a snapshot repository first; none is set up.
 
 To change the limit, the tiers or the times: `platform/values/elastic.yaml` (`logs_max_gb` and
 the script of the `logs-lifecycle` job, which writes the policy on every run; a change made in
@@ -73,15 +74,8 @@ visit); useful filters: `kubernetes.namespace`, `kubernetes.pod.name`, `host.nam
 | Certificate authority | key `ca.crt` of the Secret `elasticsearch-es-http-certs-public` in the namespace `elastic` (the certificate is not from Let's Encrypt) |
 | User | one per application, created in Kibana, with a role limited to its indices; the password goes into Vault (`docs/vault.md`) |
 
-Namespaces are closed to each other: ask the agent for an entry in `network_allow` of
-`platform/network.yml` (`elastic` is a platform namespace, so the entry belongs there also for
-an application of the `config` repository):
-
-```yaml
-- to: elastic
-  from: my-app
-  ports: [9200]
-```
+Namespaces are closed to each other: ask the agent for access of the application's namespace
+to `elastic` on port 9200 (`network_allow` in `platform/network.yml`).
 
 Indices of applications live on the NVMe tier and are not touched by the log rules. Before
 moving data here from another Elasticsearch, tell the agent how much it is: the memory of the
