@@ -270,6 +270,19 @@
         'created' in platform_network.stdout or 'configured' in platform_network.stdout
         or 'pruned' in platform_network.stdout
 
+    # Helm only waits until the operator has accepted the resources, not for the pods the
+    # operator creates from them; and the operator reaches Elasticsearch only once the network
+    # policies above are applied (docs/logging.md).
+    - name: Wait for Elasticsearch, Kibana and Filebeat
+      ansible.builtin.command: >-
+        kubectl -n {{ item.namespace }} wait --for=jsonpath='{.status.health}'=green
+        elasticsearch/elasticsearch kibana/kibana beat/filebeat --timeout=900s
+      changed_when: false
+      when: item.name not in platform_releases_held
+      loop: "{{ platform_releases | selectattr('name', 'eq', 'elastic') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+
     - name: Fail when a release was left out
       ansible.builtin.fail:
         msg: >-

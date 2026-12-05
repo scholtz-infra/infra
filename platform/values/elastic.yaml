@@ -241,6 +241,10 @@ eck-beats:
               - name: host-journal
                 mountPath: /hostfs/var/log/journal
                 readOnly: true
+              # journalctl of systemd 259 and newer opens the journal files through /proc.
+              - name: host-proc
+                mountPath: /hostfs/proc
+                readOnly: true
         volumes:
           - name: varlogcontainers
             hostPath:
@@ -256,10 +260,10 @@ eck-beats:
             hostPath:
               path: /usr/lib
               type: Directory
+          # No type check: a server with another processor (arm64) has no such directory.
           - name: host-lib64
             hostPath:
               path: /usr/lib64
-              type: Directory
           - name: host-machine-id
             hostPath:
               path: /etc/machine-id
@@ -267,6 +271,10 @@ eck-beats:
           - name: host-journal
             hostPath:
               path: /var/log/journal
+              type: Directory
+          - name: host-proc
+            hostPath:
+              path: /proc
               type: Directory
 
 extraObjects:
@@ -414,11 +422,17 @@ extraObjects:
         SETTINGS = {"index.lifecycle.name": NAME, "index.number_of_replicas": 0}
         TEMPLATE = {
             "index_patterns": [PATTERN],
-            # Above the built-in `logs` template (100), below those of integrations (200).
-            "priority": 150,
+            # Above the built-in `logs` template (100), below the built-in one for
+            # OpenTelemetry (120) and those of integrations (200).
+            "priority": 110,
             "data_stream": dict(),
             "composed_of": ["logs@mappings", "logs@settings", "ecs@mappings"],
-            "template": {"settings": SETTINGS},
+            "template": {
+                "settings": SETTINGS,
+                # Documents that Elasticsearch rejects are refused, not kept in a second set
+                # of indices that the size limit would not see.
+                "data_stream_options": {"failure_store": {"enabled": False}},
+            },
             "_meta": {"description": "Logs: hot tier for a day, then warm (infra repository)"},
         }
 
