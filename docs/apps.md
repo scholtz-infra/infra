@@ -173,6 +173,11 @@ and every release in that namespace. Everything else is applied, and the run end
 and names what was left out. A wrong
 entry (unknown server, path outside a data volume) stops the run before anything is applied.
 
+The path and the server of a PersistentVolume cannot be changed once it exists: an edited
+manifest is refused and the run stops there. Moving the data to another directory needs a
+PersistentVolume and a claim with new names, or the deletion of the old ones, which the
+owner decides.
+
 `claimRef` reserves the volume for the claim of its namespace; without it any claim in the
 cluster that asks for an empty storage class could take it.
 
