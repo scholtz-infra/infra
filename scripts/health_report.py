@@ -7,6 +7,11 @@ Prints Markdown to stdout. Exit code 0 = healthy, 1 = at least one problem found
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
+
+# A pod that was created this recently and is still Pending or not yet ready is starting, not
+# unhealthy (for example the pod of a CronJob that runs every few minutes).
+STARTUP_GRACE = timedelta(minutes=2)
 
 
 def load_json(path):
@@ -17,7 +22,16 @@ def load_json(path):
         return None
 
 
-def cluster_problems(nodes, pods_text):
+def pod_age(created, now):
+    """created: the pod's creationTimestamp (RFC 3339, UTC); None when it cannot be read."""
+    try:
+        return now - datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def cluster_problems(nodes, pods_text, now=None):
+    now = now or datetime.now(timezone.utc)
     problems = []
     for node in (nodes or {}).get("items", []):
         name = node["metadata"]["name"]
@@ -35,6 +49,9 @@ def cluster_problems(nodes, pods_text):
         if phase == "Succeeded":
             continue
         if phase != "Running" or "false" in ready:
+            age = pod_age(parts[4] if len(parts) > 4 else None, now)
+            if phase in ("Pending", "Running") and age is not None and timedelta(0) <= age < STARTUP_GRACE:
+                continue
             problems.append(f"pod {namespace}/{name} is unhealthy (phase {phase}, containers ready: {ready or 'n/a'})")
     return problems
 
