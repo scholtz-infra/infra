@@ -129,6 +129,7 @@ class ClusterTest(unittest.TestCase):
             "logs job-warming Running false 2026-12-06T11:59:00Z",
             "logs job-stuck Pending <none> 2026-12-06T11:50:00Z",
             "logs job-failed Failed false 2026-12-06T11:59:50Z",
+            "logs job-skew Pending <none> 2026-12-06T12:00:10Z",
             "logs job-future Pending <none> 2026-12-06T12:10:00Z",
             "logs job-no-time Pending <none> <none>",
         ])
