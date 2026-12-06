@@ -8,15 +8,35 @@ description: Dispatch a GitHub Actions workflow of this infra repo (site, platfo
 Servers are only changed through the `Run playbook` workflow (`.github/workflows/ansible.yml`).
 It runs from `main`, so the change must be merged first.
 
-1. Preconditions: `gh auth status` works; the relevant PR is merged; no other run is in progress
-   (`gh run list --workflow ansible.yml --limit 5`). For disruptive playbooks (`os-patch`,
+1. Preconditions: `gh auth status` works; the relevant PR is merged. For `Run playbook`
+   (not needed for the read-only `health.yml`, which has no queue): every run in
+   `gh run list --workflow ansible.yml --limit 5` is `completed` (nothing in progress, queued
+   or waiting for approval), and no scheduled run (`os-patch` Sunday 03:00 UTC,
+   `maintenance` on the 1st 04:00 UTC) falls between three hours before your dispatch and
+   the time your run would finish, unless that scheduled run already shows as `completed`
+   (GitHub often starts scheduled runs late). This is best effort; step 3 catches a run that
+   was replaced anyway. All `Run playbook`
+   runs share one queue that holds a single waiting run: a newer run silently replaces a
+   waiting one, which then shows as `cancelled`. For disruptive playbooks (`os-patch`,
    `k8s-upgrade`) the last `Health check` must be green, unless this run is the fix.
-2. Dispatch:
+2. Dispatch. Right before it, note the newest `databaseId` in
+   `gh run list --workflow <ansible.yml|health.yml> --limit 1 --json databaseId`, and check
+   step 1 once more if you had to wait.
    ```bash
    gh workflow run ansible.yml -f playbook=<site|platform|os-patch|k8s-upgrade> [-f limit=<hosts>] [-f check=true]
    gh workflow run health.yml          # read-only
    ```
-3. Find the run: `gh run list --workflow ansible.yml --limit 1 --json databaseId,status,url`.
+3. Find the run: `gh workflow run` prints its URL; otherwise take the *oldest* run with a
+   `databaseId` above the one noted in step 1 in
+   `gh run list --workflow <ansible.yml|health.yml> -e workflow_dispatch -u <your login> --limit 5 --json databaseId,status,url`
+   (a newer one may be a run that replaced yours). For `Run playbook`, also check that the
+   run before yours in the list did not turn `cancelled` while it was waiting: your dispatch
+   replaced it; tell the owner which run was lost (a scheduled one does not notify anybody
+   in that case). If your run ends `cancelled`, do not
+   dispatch it again on your own. When it has no job (`gh run view <id> --json jobs`), a
+   newer run replaced it in the queue: report that to the owner. When it had started
+   (somebody stopped it, or the time limit), treat it as a failure (step 5, without the
+   re-run) and ask the owner how to go on.
    Give the owner the URL. Runs start immediately unless the owner has added a required
    reviewer to the `production` environment; then say that it is waiting for their approval
    and never approve it yourself.

@@ -18,7 +18,9 @@ for the address: it must not appear in the repository, a PR or an issue.
 2. PR: add the host(s) to `inventory/production/hosts.yml`
    (`nodeN: {}`, no address). The inventory name becomes hostname and node name; never
    rename or reorder existing hosts.
-3. Review the pull request and merge it (AGENTS.md rule 1). Then run `site` without a limit
+3. Review the pull request and merge it (AGENTS.md rule 1) only when `site` can start right
+   after it (`run-workflow` step 1): until it has run, `main` names a server that is not in
+   the cluster yet. Then run `site` without a limit
    (`run-workflow`). It updates the firewall and the API
    load balancer on all existing nodes first, then joins the new nodes (control planes one by one)
    and re-applies the platform (Cilium operator and Longhorn replica counts follow the node count).

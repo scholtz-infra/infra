@@ -140,8 +140,14 @@ workflows: every pipeline is here. A secret belongs in neither repository.
    `platform` for anything in `platform/releases.yml` (charts, Helm, local-path-provisioner),
    `k8s-upgrade` for `kubernetes_version` (skill `k8s-upgrade`; one minor version at a time),
    `site` for anything else in `group_vars`, and for Ansible in `requirements.txt` a `site`
-   dry run (`check`) right after the merge, before the next scheduled run. A GitHub Actions
-   update needs no run beyond its own checks. When the update needs other changes too, the
+   dry run (`check`) right after the merge, before the next scheduled run. After a GitHub
+   Actions update run `Health check` once (it uses the same checkout, setup and artifact
+   actions as `Run playbook`, except the second checkout of `apps`; after an
+   `actions/checkout` update the next `apps` run shows whether that step still works); when
+   a step of the workflow itself fails (checkout, setup, artifact upload; not the step that
+   fails because the report found problems), revert the update by pull request before the
+   next scheduled `Run playbook` run (that revert is the fix, so it needs no green
+   `Health check` first). When the update needs other changes too, the
    agent opens its own pull request with the version bump and those changes together, and
    closes Renovate's after its own is merged, only when both name the same version; it does
    not push to Renovate branches.
