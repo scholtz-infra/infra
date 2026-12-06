@@ -41,7 +41,14 @@
         - name: Get pods
           ansible.builtin.command: >-
             kubectl get pods --all-namespaces --no-headers
-            -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[*].ready,CREATED:.metadata.creationTimestamp
+            -o custom-columns={{ health_pod_columns | join(',') }}
+          vars:
+            health_pod_columns:
+              - NS:.metadata.namespace
+              - NAME:.metadata.name
+              - PHASE:.status.phase
+              - READY:.status.containerStatuses[*].ready
+              - CREATED:.metadata.creationTimestamp
           register: health_pods
           changed_when: false
 
