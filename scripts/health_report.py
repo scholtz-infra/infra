@@ -7,6 +7,12 @@ Prints Markdown to stdout. Exit code 0 = healthy, 1 = at least one problem found
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
+
+# A pod that was created this recently and is still Pending or not yet ready is starting, not
+# unhealthy (for example the pod of a CronJob that runs every few minutes).
+STARTUP_GRACE = timedelta(minutes=2)
+CLOCK_SKEW = timedelta(seconds=30)
 
 
 def load_json(path):
@@ -17,7 +23,16 @@ def load_json(path):
         return None
 
 
-def cluster_problems(nodes, pods_text):
+def pod_age(created, now):
+    """created: the pod's creationTimestamp (RFC 3339, UTC); None when it cannot be read."""
+    try:
+        return now - datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def cluster_problems(nodes, pods_text, now=None):
+    now = now or datetime.now(timezone.utc)
     problems = []
     for node in (nodes or {}).get("items", []):
         name = node["metadata"]["name"]
@@ -35,6 +50,10 @@ def cluster_problems(nodes, pods_text):
         if phase == "Succeeded":
             continue
         if phase != "Running" or "false" in ready:
+            age = pod_age(parts[4] if len(parts) > 4 else None, now)
+            # A few seconds below zero: the API server's clock may run slightly ahead.
+            if phase in ("Pending", "Running") and age is not None and -CLOCK_SKEW <= age < STARTUP_GRACE:
+                continue
             problems.append(f"pod {namespace}/{name} is unhealthy (phase {phase}, containers ready: {ready or 'n/a'})")
     return problems
 
@@ -99,13 +118,17 @@ def main():
         )
 
     nodes = load_json(os.path.join(health_dir, "cluster-nodes.json"))
+    pods_path = os.path.join(health_dir, "cluster-pods.txt")
     try:
-        with open(os.path.join(health_dir, "cluster-pods.txt"), encoding="utf-8") as handle:
+        with open(pods_path, encoding="utf-8") as handle:
             pods_text = handle.read()
+        # Pod ages count from when the list was saved, not from when this report runs.
+        listed_at = datetime.fromtimestamp(os.path.getmtime(pods_path), timezone.utc)
     except OSError:
         pods_text = ""
+        listed_at = None
     problems += api_problems(nodes, cluster_exists)
-    problems += cluster_problems(nodes, pods_text)
+    problems += cluster_problems(nodes, pods_text, listed_at)
     vault = load_json(os.path.join(health_dir, "vault.json"))
     problems += vault_problems(vault, pods_text)
 

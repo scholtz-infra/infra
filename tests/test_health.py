@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import health_report  # noqa: E402  pylint: disable=wrong-import-position
@@ -120,6 +121,23 @@ class ClusterTest(unittest.TestCase):
         ])
         problems = health_report.cluster_problems({"items": []}, pods)
         self.assertEqual(len(problems), 2)
+
+    def test_starting_pods_are_not_problems(self):
+        now = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)
+        pods = "\n".join([
+            "logs job-new Pending <none> 2026-12-06T11:59:30Z",
+            "logs job-warming Running false 2026-12-06T11:59:00Z",
+            "logs job-stuck Pending <none> 2026-12-06T11:50:00Z",
+            "logs job-failed Failed false 2026-12-06T11:59:50Z",
+            "logs job-skew Pending <none> 2026-12-06T12:00:10Z",
+            "logs job-future Pending <none> 2026-12-06T12:10:00Z",
+            "logs job-no-time Pending <none> <none>",
+        ])
+        problems = health_report.cluster_problems({"items": []}, pods, now)
+        self.assertEqual(
+            sorted(p.split()[1] for p in problems),
+            ["logs/job-failed", "logs/job-future", "logs/job-no-time", "logs/job-stuck"],
+        )
 
 
 class VaultSnapshotTest(unittest.TestCase):
