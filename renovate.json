@@ -18,6 +18,11 @@
       "matchDepNames": ["kubernetes/kubernetes"],
       "separateMinorPatch": true,
       "separateMultipleMinor": true
+    },
+    {
+      "description": "Cilium and Longhorn are upgraded one minor version at a time (platform-app): one pull request per minor version",
+      "matchDepNames": ["cilium", "longhorn"],
+      "separateMultipleMinor": true
     }
   ]
 }

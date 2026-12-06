@@ -6,7 +6,9 @@ description: Upgrade Kubernetes (kubeadm, kubelet, control plane) to a newer pat
 # Upgrade Kubernetes
 
 1. Target version: `curl -fsSL https://dl.k8s.io/release/stable.txt` for the newest release.
-   Only one minor version per upgrade (1.37 -> 1.38, not 1.39). Read the changelog's
+   Only one minor version per upgrade (1.37 -> 1.38, not 1.39): when the newest is further
+   ahead, the target is the newest patch of the next minor
+   (`curl -fsSL https://dl.k8s.io/release/stable-1.<next minor>.txt`). Read the changelog's
    "Urgent Upgrade Notes" for a minor upgrade and check that the pinned Cilium and Longhorn
    versions support the target; upgrade those first if needed (`platform-app`).
 2. Health check must be green (`cluster-health`).

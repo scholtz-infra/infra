@@ -41,7 +41,8 @@ approve it yourself.
    release notes and report them to the owner. Only the updates the owner agrees to are
    reviewed and merged (AGENTS.md rule 1) and rolled out, in this order, one at a time with
    a health check in between. First the tools that roll out the rest: Ansible, GitHub
-   Actions, Helm (AGENTS.md rule 1, "Renovate"). Then Cilium, cert-manager, Longhorn, then
+   Actions, Helm (AGENTS.md rule 1, "Renovate"); updates of `requirements-dev.txt` (lint
+   tools) only need a green `Lint`. Then Cilium, cert-manager, Longhorn, then
    all other releases and images of `platform/releases.yml` except `vault` and
    `vault-secrets-operator` (an operator before what it runs, for example `eck-operator`
    before `elastic`), then Vault and last the Vault Secrets Operator (all `platform`),
