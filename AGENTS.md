@@ -31,7 +31,8 @@ namespace granted in `platform/tenants.yml`, or from the private `config` reposi
 owner's applications (names, hostnames, settings, manifests) belongs in `config`; keep it out of
 this repository, its pull requests, issues and workflow logs (the one exception, by the owner's
 decision of 2026-12-20: `platform/tenants.yml` names the namespace, the repository and the
-hostnames of a tenant). The `config` repository has no
+hostnames of a tenant, and with it the namespace appears in `platform/network.yml` and the
+repository's owner in `github_oidc_allowed_owners`). The `config` repository has no
 workflows: every pipeline is here. A secret belongs in neither repository.
 
 ## Architecture decisions (do not change without asking the owner)

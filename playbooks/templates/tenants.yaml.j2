@@ -9,12 +9,14 @@ metadata:
     # No host network, host paths or privileged pods: those would bypass the network policies.
     pod-security.kubernetes.io/enforce: baseline
 ---
-# What the "admin" role would allow a tenant beyond its own namespace, and this policy refuses
-# (it stands before the RoleBinding, so that it exists before the tenant can act):
+# What the "admin" role would allow a tenant beyond its own namespace, and this policy refuses.
+# The RoleBinding is in tenant-access.yaml.j2: the playbook applies it only after it has seen
+# this policy refuse a request.
 # - The ingress is shared by all namespaces and the certificate issuers are cluster-wide: an
 #   Ingress or Certificate may only name the tenant's own hostnames (`hosts` in
 #   platform/tenants.yml). Requests for a certificate are made by cert-manager from such a
 #   Certificate, never by hand: a hand-made one would carry names nobody can check here.
+# - An Ingress uses the shared listener: of Cilium's annotations only force-https is accepted.
 # - A Service is of type ClusterIP and has no external addresses: a node port, together with a
 #   network policy of the tenant's own, would open a pod to the internet past the host firewall,
 #   and an external address could take the traffic of the load balancer. (The service of an
@@ -62,11 +64,19 @@ spec:
       message: >-
         an Ingress of this namespace may only name the hosts listed for it in platform/tenants.yml
         of the infra repository: every rule needs one of them as host, and no default backend
+    # Cilium's own annotations can give an Ingress a listener or a service of its own on the
+    # nodes. Annotations are not part of the spec, so this is checked on every update too.
+    - expression: >-
+        object.kind != 'Ingress' || !has(object.metadata.annotations)
+        || object.metadata.annotations.all(k, !k.startsWith('ingress.cilium.io/') || k == 'ingress.cilium.io/force-https')
+      message: >-
+        an Ingress of this namespace may carry no ingress.cilium.io annotation except
+        ingress.cilium.io/force-https
     - expression: >-
         object.kind != 'Certificate' || variables.unchanged || (
         (!has(object.spec.dnsNames) || object.spec.dnsNames.all(n, n in variables.hosts))
         && (!has(object.spec.commonName) || object.spec.commonName in variables.hosts)
-        && !has(object.spec.ipAddresses))
+        && (!has(object.spec.ipAddresses) || size(object.spec.ipAddresses) == 0))
       message: >-
         a Certificate of this namespace may only name the hosts listed for it in
         platform/tenants.yml of the infra repository
@@ -94,18 +104,4 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ tenant.namespace }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: github-deploy
-  namespace: {{ tenant.namespace }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: admin
-subjects:
-  - apiGroup: rbac.authorization.k8s.io
-    kind: User
-    name: "github:{{ tenant.repository }}"
 {% endfor %}
