@@ -3,7 +3,10 @@
 # Tenant namespaces are isolated from all other namespaces (platform/network.yml) and enforce the
 # "baseline" pod security standard.
 # `hosts` are the only hostnames an Ingress or a certificate of the namespace may name (enforced by
-# an admission policy); without the key the namespace can serve no website.
+# an admission policy, which also keeps its Services to type ClusterIP); without the key the
+# namespace can serve no website.
+# Removing an entry removes nothing from the cluster: delete the RoleBinding `github-deploy` of
+# the namespace (or the namespace) and the policy `tenant-limits-<namespace>` as agreed with the owner.
 # The repository owner must also be listed in github_oidc_allowed_owners (inventory group_vars);
 # a new owner there needs a `site` run, everything else here the `platform` playbook.
 # See docs/app-deploy.md for the workflow snippet to use in the application repository.

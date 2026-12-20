@@ -24,6 +24,13 @@ Every workflow of the repository gets this right, on any branch: whoever can pus
 to the repository is an admin of the namespace. Protection rules of a GitHub environment or
 of `main` do not limit it.
 
+Inside the namespace an admission policy (`tenant-limits-<namespace>`) keeps what would reach
+beyond it: an Ingress or Certificate may only name the `hosts` of the entry, and a Service must
+be of type ClusterIP without `externalIPs`. Narrowing `hosts` does not touch objects that
+exist: delete the Ingress and the Certificate of a removed host. Removing an entry from
+`platform/tenants.yml` takes no access away either: the RoleBinding `github-deploy`, the
+namespace and the policy stay until they are deleted, which is agreed with the owner.
+
 ## 2. Workflow in the application repository
 
 Set the repository **secret** `K8S_SERVER` to `https://k8s.biatec.io:<api-port>` (the port is
@@ -99,12 +106,22 @@ token and fail with `Unauthorized` after a few minutes).
 Store it as a secret all the same: it contains the API port. Outside a job of the granted
 repository it opens nothing. Two things to keep in the pipeline:
 
-- Write the file from an environment variable (`env: KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}`,
-  then `printf '%s' "$KUBE_CONFIG" > "$HOME/.kube/config"`), never with `${{ secrets... }}`
-  inside `run:`: the kubeconfig contains shell syntax that the shell would expand.
+- Write the file from an environment variable (`env: KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}`),
+  never with `${{ secrets... }}` inside `run:`: the kubeconfig contains shell syntax that the
+  shell would expand.
 - GitHub hides a secret of several lines only line by line, and `kubectl` and `helm` print the
-  server address alone in their error messages. Hide it before the first call:
-  `echo "::add-mask::$(kubectl config view --raw -o jsonpath='{.clusters[0].cluster.server}')"`.
+  server address, or only its host and port, in their error messages. Hide all three forms
+  before the first call.
+
+```bash
+umask 077
+mkdir -p "$HOME/.kube"
+printf '%s' "$KUBE_CONFIG" > "$HOME/.kube/config"
+server=$(kubectl config view --raw -o jsonpath='{.clusters[0].cluster.server}')
+echo "::add-mask::$server"
+echo "::add-mask::${server#https://}"
+echo "::add-mask::${server##*:}"
+```
 
 ## Exposing a website (Ingress and certificate)
 

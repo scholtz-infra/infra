@@ -33,6 +33,32 @@
         that: network_web | difference(network_namespaces) | length == 0
         fail_msg: "platform/network.yml: every network_web entry must be a platform or tenant namespace"
 
+    # A string instead of a list would become a broken admission policy, and a hostname of the
+    # platform or of another tenant would hand that website to the tenant.
+    - name: Validate tenant hostnames
+      ansible.builtin.assert:
+        that:
+          - item.hosts | default([]) is sequence
+          - item.hosts | default([]) is not string
+          - item.hosts | default([]) | select('match', '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') | list == item.hosts | default([])
+          - >-
+            item.hosts | default([])
+            | intersect([kube_api_external_fqdn, dashboard_fqdn, grafana_fqdn, vault_fqdn, kibana_fqdn])
+            | length == 0
+        fail_msg: >-
+          platform/tenants.yml: `hosts` of {{ item.namespace }} must be a list of lowercase
+          hostnames, none of them a hostname of the platform
+      loop: "{{ tenants }}"
+      loop_control:
+        label: "{{ item.namespace }}"
+
+    - name: Validate that no hostname belongs to two tenants
+      ansible.builtin.assert:
+        that: >-
+          tenants | map(attribute='hosts', default=[]) | flatten | length
+          == tenants | map(attribute='hosts', default=[]) | flatten | unique | length
+        fail_msg: "platform/tenants.yml: a hostname is listed for more than one tenant"
+
     - name: Check the installed Helm version
       ansible.builtin.command: /usr/local/bin/helm version --short
       register: platform_helm_installed
