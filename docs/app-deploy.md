@@ -47,6 +47,46 @@ jobs:
       - run: kubectl apply -f k8s/
 ```
 
+### The same login as a kubeconfig
+
+A repository whose pipelines expect a kubeconfig in a secret (and use it with `kubectl` and
+`helm` alike) can keep that interface. The kubeconfig then holds no credential: its user is an
+`exec` section that fetches the OIDC token of the running job. The job still needs
+`permissions: id-token: write`; without it the two `ACTIONS_ID_TOKEN_REQUEST_*` variables do
+not exist and the login fails.
+
+```yaml
+apiVersion: v1
+kind: Config
+current-context: prod
+clusters:
+  - name: prod
+    cluster:
+      server: https://k8s.biatec.io:<api-port>
+      certificate-authority-data: <cluster CA, base64>
+contexts:
+  - name: prod
+    context: {cluster: prod, user: github, namespace: my-app}
+users:
+  - name: github
+    user:
+      exec:
+        apiVersion: client.authentication.k8s.io/v1
+        interactiveMode: Never
+        command: bash
+        args:
+          - -c
+          - |
+            set -euo pipefail
+            token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k8s-prod" | jq -r .value)
+            jq -n --arg token "$token" \
+              '{apiVersion: "client.authentication.k8s.io/v1", kind: "ExecCredential", status: {token: $token}}'
+```
+
+Store it as a secret all the same: it contains the API port. Outside a job of the granted
+repository it opens nothing.
+
 ## Exposing a website (Ingress and certificate)
 
 Ask for your namespace to be added to `network_web` in `platform/network.yml` of the infra

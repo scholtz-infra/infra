@@ -4,6 +4,10 @@
 # "baseline" pod security standard.
 # The repository owner must also be listed in github_oidc_allowed_owners (inventory group_vars).
 # See docs/app-deploy.md for the workflow snippet to use in the application repository.
-tenants: []
+tenants:
+  # Stage of the Aramid bridge web application and explorer, deployed by the pipelines of that
+  # repository with the Helm charts aramid-bridge-web and aramid-explorer (scholtz/AlgorandNodes).
+  - namespace: aramid-web
+    repository: AramidFinance/aramid-bridge
 # - namespace: my-app
 #   repository: scholtz-infra/my-app
