@@ -33,6 +33,23 @@
         that: network_web | difference(network_namespaces) | length == 0
         fail_msg: "platform/network.yml: every network_web entry must be a platform or tenant namespace"
 
+    # Two entries for one namespace would overwrite each other's policy and access, and a platform
+    # namespace must never be handed to a repository.
+    - name: Validate tenant namespaces
+      ansible.builtin.assert:
+        that:
+          - tenants | map(attribute='namespace') | unique | length == tenants | length
+          - item.namespace is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
+          - >-
+            item.namespace not in (['default', 'kube-system', 'kube-public', 'kube-node-lease', 'local-path-storage']
+            + (platform_releases | map(attribute='namespace') | list))
+        fail_msg: >-
+          platform/tenants.yml: {{ item.namespace }} must be a namespace of its own, listed once,
+          and not a namespace of the platform
+      loop: "{{ tenants }}"
+      loop_control:
+        label: "{{ item.namespace }}"
+
     # A string instead of a list would become a broken admission policy, and a hostname of the
     # platform or of another tenant would hand that website to the tenant.
     - name: Validate tenant hostnames
@@ -300,7 +317,7 @@
       register: platform_local_path
       changed_when: "'created' in platform_local_path.stdout or 'configured' in platform_local_path.stdout"
 
-    - name: Render tenant namespaces and permissions
+    - name: Render tenant namespaces and their limits
       ansible.builtin.template:
         src: tenants.yaml.j2
         dest: /etc/kubernetes/platform/tenants.yaml
@@ -321,25 +338,18 @@
         --tcp=80:80 --dry-run=server
       register: platform_tenant_limits
       changed_when: false
-      failed_when: false
-      until: "('tenant-limits-' ~ item.namespace) in platform_tenant_limits.stderr"
+      # Succeeds only when the request was refused, and by this policy: without that the play
+      # stops here and the tenant gets no access.
+      failed_when: >-
+        platform_tenant_limits.rc == 0
+        or ('tenant-limits-' ~ item.namespace) not in platform_tenant_limits.stderr
+      until: platform_tenant_limits is not failed
       retries: 30
       delay: 2
       loop: "{{ tenants }}"
       loop_control:
         label: "{{ item.namespace }}"
-
-    - name: Stop when the limits of a tenant namespace are not enforced
-      ansible.builtin.assert:
-        that:
-          - item.rc != 0
-          - ('tenant-limits-' ~ item.item.namespace) in item.stderr
-        fail_msg: >-
-          The admission policy tenant-limits-{{ item.item.namespace }} did not refuse a node port
-          in its namespace: the tenant gets no access.
-      loop: "{{ platform_tenant_limits.results | default([]) }}"
-      loop_control:
-        label: "{{ item.item.namespace }}"
+      when: not ansible_check_mode
 
     - name: Render tenant permissions
       ansible.builtin.template:

@@ -16,7 +16,8 @@ metadata:
 #   Ingress or Certificate may only name the tenant's own hostnames (`hosts` in
 #   platform/tenants.yml). Requests for a certificate are made by cert-manager from such a
 #   Certificate, never by hand: a hand-made one would carry names nobody can check here.
-# - An Ingress uses the shared listener: of Cilium's annotations only force-https is accepted.
+# - An Ingress uses the shared listener: of Cilium's annotations (under their current and their
+#   older names) only force-https is accepted.
 # - A Service is of type ClusterIP and has no external addresses: a node port, together with a
 #   network policy of the tenant's own, would open a pod to the internet past the host firewall,
 #   and an external address could take the traffic of the load balancer. (The service of an
@@ -68,10 +69,11 @@ spec:
     # nodes. Annotations are not part of the spec, so this is checked on every update too.
     - expression: >-
         object.kind != 'Ingress' || !has(object.metadata.annotations)
-        || object.metadata.annotations.all(k, !k.startsWith('ingress.cilium.io/') || k == 'ingress.cilium.io/force-https')
+        || object.metadata.annotations.all(k, k == 'ingress.cilium.io/force-https'
+        || !(k.startsWith('ingress.cilium.io/') || k.startsWith('io.cilium')))
       message: >-
-        an Ingress of this namespace may carry no ingress.cilium.io annotation except
-        ingress.cilium.io/force-https
+        an Ingress of this namespace may carry no annotation of Cilium (ingress.cilium.io/...,
+        io.cilium...) except ingress.cilium.io/force-https
     - expression: >-
         object.kind != 'Certificate' || variables.unchanged || (
         (!has(object.spec.dnsNames) || object.spec.dnsNames.all(n, n in variables.hosts))
