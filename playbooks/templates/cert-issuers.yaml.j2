@@ -45,6 +45,9 @@ spec:
       - http01:
           ingress:
             ingressClassName: cilium
+            # The ingress reaches a ClusterIP service; cert-manager's default is a node port,
+            # which a tenant namespace may not have (tenants.yaml.j2).
+            serviceType: ClusterIP
             # The ingress redirects every host that has a certificate to HTTPS. The challenge
             # must be answered over plain HTTP, so the temporary Ingress opts out.
             ingressTemplate:

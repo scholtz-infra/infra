@@ -27,7 +27,7 @@ of `main` do not limit it.
 Inside the namespace an admission policy (`tenant-limits-<namespace>`) keeps what would reach
 beyond it: an Ingress or Certificate may only name the `hosts` of the entry, and a Service must
 be of type ClusterIP without `externalIPs`. Narrowing `hosts` does not touch objects that
-exist: delete the Ingress and the Certificate of a removed host. Removing an entry from
+exist (they can still be labelled and deleted, but their spec can no longer be changed): delete the Ingress and the Certificate of a removed host. Removing an entry from
 `platform/tenants.yml` takes no access away either: the RoleBinding `github-deploy`, the
 namespace and the policy stay until they are deleted, which is agreed with the owner.
 

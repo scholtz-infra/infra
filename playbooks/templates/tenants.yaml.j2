@@ -17,9 +17,10 @@ metadata:
 #   Certificate, never by hand: a hand-made one would carry names nobody can check here.
 # - A Service is of type ClusterIP and has no external addresses: a node port, together with a
 #   network policy of the tenant's own, would open a pod to the internet past the host firewall,
-#   and an external address could take the traffic of the load balancer. (cert-manager may
-#   create its own: the service of an HTTP-01 challenge is a node port.)
-# An object that is being deleted is not checked, so that it can always be removed.
+#   and an external address could take the traffic of the load balancer. (The service of an
+#   HTTP-01 challenge is a ClusterIP too: cert-issuers.yaml.j2.)
+# An update that leaves the spec as it is always passes, so that an object can be labelled,
+# released by the garbage collector and deleted whatever the list says today.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -44,17 +45,17 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["services"]
-  matchConditions:
-    - name: not-being-deleted
-      expression: "!has(object.metadata.deletionTimestamp)"
   variables:
+    - name: unchanged
+      expression: "request.operation == 'UPDATE' && has(oldObject.spec) && object.spec == oldObject.spec"
     - name: hosts
       expression: '{{ tenant.hosts | default([]) | to_json }}'
+    # the service account of the cert-manager release of platform/releases.yml
     - name: certManager
       expression: "request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager'"
   validations:
     - expression: >-
-        object.kind != 'Ingress' || (
+        object.kind != 'Ingress' || variables.unchanged || (
         !has(object.spec.defaultBackend)
         && (!has(object.spec.rules) || object.spec.rules.all(r, has(r.host) && r.host in variables.hosts))
         && (!has(object.spec.tls) || object.spec.tls.all(t, !has(t.hosts) || t.hosts.all(h, h in variables.hosts))))
@@ -62,7 +63,7 @@ spec:
         an Ingress of this namespace may only name the hosts listed for it in platform/tenants.yml
         of the infra repository: every rule needs one of them as host, and no default backend
     - expression: >-
-        object.kind != 'Certificate' || (
+        object.kind != 'Certificate' || variables.unchanged || (
         (!has(object.spec.dnsNames) || object.spec.dnsNames.all(n, n in variables.hosts))
         && (!has(object.spec.commonName) || object.spec.commonName in variables.hosts)
         && !has(object.spec.ipAddresses))
@@ -70,14 +71,14 @@ spec:
         a Certificate of this namespace may only name the hosts listed for it in
         platform/tenants.yml of the infra repository
     - expression: >-
-        object.kind != 'Service' || variables.certManager || (
+        object.kind != 'Service' || variables.unchanged || (
         (!has(object.spec.type) || object.spec.type == 'ClusterIP')
         && (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0))
       message: >-
         a Service of this namespace must be of type ClusterIP without externalIPs; web traffic
         comes through an Ingress
     - expression: >-
-        object.kind in ['Ingress', 'Certificate', 'Service'] || variables.certManager
+        object.kind in ['Ingress', 'Certificate', 'Service'] || variables.unchanged || variables.certManager
       message: >-
         certificate requests, orders and challenges are created by cert-manager only: create a
         Certificate, or an Ingress with the cert-manager annotation
