@@ -12,9 +12,17 @@ Add the repository to `platform/tenants.yml` and run the `platform` playbook:
 tenants:
   - namespace: my-app
     repository: scholtz-infra/my-app
+    hosts: [my-app.example.com]   # only for a website, see "Exposing a website"
 ```
 
-The owner (`scholtz-infra`) must be listed in `github_oidc_allowed_owners`.
+The owner of the repository (here `scholtz-infra`) must be listed in
+`github_oidc_allowed_owners`. A new owner there needs a `site` run instead: the API servers
+read the list from a file that only `site` writes (it runs `platform` afterwards). Until then
+every login of that owner's repositories is refused with 401.
+
+Every workflow of the repository gets this right, on any branch: whoever can push a workflow
+to the repository is an admin of the namespace. Protection rules of a GitHub environment or
+of `main` do not limit it.
 
 ## 2. Workflow in the application repository
 
@@ -80,17 +88,30 @@ users:
             set -euo pipefail
             token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k8s-prod" | jq -r .value)
-            jq -n --arg token "$token" \
-              '{apiVersion: "client.authentication.k8s.io/v1", kind: "ExecCredential", status: {token: $token}}'
+            jq -n --arg token "$token" '{apiVersion: "client.authentication.k8s.io/v1", kind: "ExecCredential",
+              status: {token: $token, expirationTimestamp: (now + 180 | floor | todate)}}'
 ```
 
+`kubectl` and `helm` run the `exec` section again when `expirationTimestamp` has passed, so a
+deploy may take longer than one token lives (without the timestamp they would keep the first
+token and fail with `Unauthorized` after a few minutes).
+
 Store it as a secret all the same: it contains the API port. Outside a job of the granted
-repository it opens nothing.
+repository it opens nothing. Two things to keep in the pipeline:
+
+- Write the file from an environment variable (`env: KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}`,
+  then `printf '%s' "$KUBE_CONFIG" > "$HOME/.kube/config"`), never with `${{ secrets... }}`
+  inside `run:`: the kubeconfig contains shell syntax that the shell would expand.
+- GitHub hides a secret of several lines only line by line, and `kubectl` and `helm` print the
+  server address alone in their error messages. Hide it before the first call:
+  `echo "::add-mask::$(kubectl config view --raw -o jsonpath='{.clusters[0].cluster.server}')"`.
 
 ## Exposing a website (Ingress and certificate)
 
 Ask for your namespace to be added to `network_web` in `platform/network.yml` of the infra
-repository, point the hostname at the load balancer in Cloudflare (`A 167.235.110.199`,
+repository and for the hostname to be added to `hosts` of your entry in `platform/tenants.yml`
+(an Ingress or Certificate that names any other host is refused, as is an Ingress rule without
+a host or with a default backend), point the hostname at the load balancer in Cloudflare (`A 167.235.110.199`,
 `AAAA 2a01:4f8:1c1f:690b::1`), then add an Ingress. Only HTTPS on port 443 is served; port 80
 redirects to HTTPS. The
 certificate is requested from Let's Encrypt automatically and renewed before it expires.
@@ -142,7 +163,8 @@ a shared Redis), until the pair is listed in `platform/network.yml` in the infra
 Blocked connections time out. Pods must satisfy the `baseline` pod security standard (no host
 network, host paths or privileged containers).
 
-The token is valid for a few minutes, so log in at the start of the deploy job. Storage classes
+The token is valid for a few minutes, so log in at the start of the deploy job (the kubeconfig
+variant above fetches a new one when needed). Storage classes
 available to applications: `longhorn` (default, replicated) and `local-path` (node-local, fastest).
 
 ## The visitor's IP address

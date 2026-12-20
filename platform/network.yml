@@ -35,5 +35,5 @@ network_web:
   - monitoring # Grafana, docs/monitoring.md
   - vault # Vault web UI and API, docs/vault.md
   - elastic # Kibana, docs/logging.md
-  - aramid-web # tenant: web application and explorer, platform/tenants.yml
+  - aramid-web # tenant, platform/tenants.yml
 # - my-app

@@ -2,12 +2,17 @@
 # Each entry gets its namespace and full control inside that namespace only (ClusterRole "admin").
 # Tenant namespaces are isolated from all other namespaces (platform/network.yml) and enforce the
 # "baseline" pod security standard.
-# The repository owner must also be listed in github_oidc_allowed_owners (inventory group_vars).
+# `hosts` are the only hostnames an Ingress or a certificate of the namespace may name (enforced by
+# an admission policy); without the key the namespace can serve no website.
+# The repository owner must also be listed in github_oidc_allowed_owners (inventory group_vars);
+# a new owner there needs a `site` run, everything else here the `platform` playbook.
 # See docs/app-deploy.md for the workflow snippet to use in the application repository.
 tenants:
-  # Stage of the Aramid bridge web application and explorer, deployed by the pipelines of that
-  # repository with the Helm charts aramid-bridge-web and aramid-explorer (scholtz/AlgorandNodes).
   - namespace: aramid-web
     repository: AramidFinance/aramid-bridge
+    hosts:
+      - aramid-bridge-stage.k8s.biatec.io
+      - aramid-explorer-stage.k8s.biatec.io
 # - namespace: my-app
 #   repository: scholtz-infra/my-app
+#   hosts: [my-app.example.com]

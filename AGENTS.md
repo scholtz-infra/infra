@@ -69,7 +69,8 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   certificates with the Cloudflare DNS-01 challenge (ClusterIssuers `letsencrypt` and
   `letsencrypt-staging`; the default, for zones the Cloudflare token covers) or with the HTTP-01
   challenge (`letsencrypt-http` and `letsencrypt-http-staging`; for any other hostname that
-  already points at the load balancer). A namespace only receives web traffic if it is in `network_web`.
+  already points at the load balancer). A namespace only receives web traffic if it is in `network_web`, and a tenant namespace
+  may only name the hostnames listed for it in `platform/tenants.yml` (admission policy).
 - **Storage**: `longhorn` (default StorageClass, replicated across nodes once there are several)
   and `local-path` (node-local disk, fastest, pod is pinned to its node). The data volumes of
   a server (`/mnt/...`, `docs/storage.md`) have no StorageClass: an application of the `config`
