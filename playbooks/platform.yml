@@ -33,6 +33,54 @@
         that: network_web | difference(network_namespaces) | length == 0
         fail_msg: "platform/network.yml: every network_web entry must be a platform or tenant namespace"
 
+    # Two entries for one namespace would overwrite each other's policy and access, and a platform
+    # namespace must never be handed to a repository.
+    - name: Validate tenant namespaces
+      ansible.builtin.assert:
+        that:
+          - tenants | map(attribute='namespace') | unique | length == tenants | length
+          - item.namespace is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
+          - >-
+            item.namespace not in (['default', 'kube-system', 'kube-public', 'kube-node-lease', 'local-path-storage']
+            + (platform_releases | map(attribute='namespace') | list))
+        fail_msg: >-
+          platform/tenants.yml: {{ item.namespace }} must be a namespace of its own, listed once,
+          and not a namespace of the platform
+      loop: "{{ tenants }}"
+      loop_control:
+        label: "{{ item.namespace }}"
+
+    # A string instead of a list would become a broken admission policy, and a hostname of the
+    # platform or of another tenant would hand that website to the tenant.
+    - name: Validate tenant hostnames
+      ansible.builtin.assert:
+        that:
+          - item.hosts | default([]) is sequence
+          - item.hosts | default([]) is not string
+          - item.hosts | default([]) | select('match', '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') | list == item.hosts | default([])
+          - item.hosts | default([]) | unique | length == item.hosts | default([]) | length
+          - >-
+            item.hosts | default([])
+            | intersect([kube_api_external_fqdn, dashboard_fqdn, grafana_fqdn, vault_fqdn, kibana_fqdn])
+            | length == 0
+        fail_msg: >-
+          platform/tenants.yml: `hosts` of {{ item.namespace }} must be a list of lowercase
+          hostnames, each once, none of them a hostname of the platform
+      loop: "{{ tenants }}"
+      loop_control:
+        label: "{{ item.namespace }}"
+
+    - name: Validate that no hostname belongs to two tenants
+      ansible.builtin.assert:
+        that: >-
+          tenants | map(attribute='hosts', default=[]) | flatten | length
+          == tenants | map(attribute='hosts', default=[]) | flatten | unique | length
+        fail_msg: >-
+          platform/tenants.yml: listed for more than one tenant:
+          {% for tenant in tenants %}{% for host in tenant.hosts | default([]) %}{% if
+          tenants | map(attribute='hosts', default=[]) | flatten | select('equalto', host) | list | length > 1
+          %}{{ host }} ({{ tenant.namespace }}) {% endif %}{% endfor %}{% endfor %}
+
     - name: Check the installed Helm version
       ansible.builtin.command: /usr/local/bin/helm version --short
       register: platform_helm_installed
@@ -269,16 +317,50 @@
       register: platform_local_path
       changed_when: "'created' in platform_local_path.stdout or 'configured' in platform_local_path.stdout"
 
-    - name: Render tenant namespaces and permissions
+    - name: Render tenant namespaces and their limits
       ansible.builtin.template:
         src: tenants.yaml.j2
         dest: /etc/kubernetes/platform/tenants.yaml
         mode: "0600"
 
-    - name: Apply tenant namespaces and permissions
+    - name: Apply tenant namespaces and their limits
       ansible.builtin.command: kubectl apply -f /etc/kubernetes/platform/tenants.yaml
       register: platform_tenants
       changed_when: "'created' in platform_tenants.stdout or 'configured' in platform_tenants.stdout"
+      when: tenants | length > 0
+
+    # A tenant gets its rights only after its limits demonstrably work: a new admission policy
+    # takes a moment to be enforced, and a broken one would not be enforced at all. The request
+    # is a server-side dry run of a node port, which the policy must refuse by name.
+    - name: Wait until the limits of every tenant namespace are enforced
+      ansible.builtin.command: >-
+        kubectl -n {{ item.namespace }} create service nodeport tenant-limits-check
+        --tcp=80:80 --dry-run=server
+      register: platform_tenant_limits
+      changed_when: false
+      # Succeeds only when the request was refused, and by this policy: without that the play
+      # stops here and the tenant gets no access.
+      failed_when: >-
+        platform_tenant_limits.rc == 0
+        or ('tenant-limits-' ~ item.namespace) not in platform_tenant_limits.stderr
+      until: platform_tenant_limits is not failed
+      retries: 30
+      delay: 2
+      loop: "{{ tenants }}"
+      loop_control:
+        label: "{{ item.namespace }}"
+      when: not ansible_check_mode
+
+    - name: Render tenant permissions
+      ansible.builtin.template:
+        src: tenant-access.yaml.j2
+        dest: /etc/kubernetes/platform/tenant-access.yaml
+        mode: "0600"
+
+    - name: Apply tenant permissions
+      ansible.builtin.command: kubectl apply -f /etc/kubernetes/platform/tenant-access.yaml
+      register: platform_tenant_access
+      changed_when: "'created' in platform_tenant_access.stdout or 'configured' in platform_tenant_access.stdout"
       when: tenants | length > 0
 
     # Applied last so that every namespace exists. --prune removes access that is no longer

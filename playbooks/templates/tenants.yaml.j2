@@ -9,17 +9,101 @@ metadata:
     # No host network, host paths or privileged pods: those would bypass the network policies.
     pod-security.kubernetes.io/enforce: baseline
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+# What the "admin" role would allow a tenant beyond its own namespace, and this policy refuses.
+# The RoleBinding is in tenant-access.yaml.j2: the playbook applies it only after it has seen
+# this policy refuse a request.
+# - The ingress is shared by all namespaces and the certificate issuers are cluster-wide: an
+#   Ingress or Certificate may only name the tenant's own hostnames (`hosts` in
+#   platform/tenants.yml). Requests for a certificate are made by cert-manager from such a
+#   Certificate, never by hand: a hand-made one would carry names nobody can check here.
+# - An Ingress uses the shared listener: of Cilium's annotations (under their current and their
+#   older names) only force-https is accepted.
+# - A Service is of type ClusterIP and has no external addresses: a node port, together with a
+#   network policy of the tenant's own, would open a pod to the internet past the host firewall,
+#   and an external address could take the traffic of the load balancer. (The service of an
+#   HTTP-01 challenge is a ClusterIP too: cert-issuers.yaml.j2.)
+# An update that leaves the spec as it is always passes, so that an object can be labelled,
+# released by the garbage collector and deleted whatever the list says today.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
 metadata:
-  name: github-deploy
-  namespace: {{ tenant.namespace }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: admin
-subjects:
-  - apiGroup: rbac.authorization.k8s.io
-    kind: User
-    name: "github:{{ tenant.repository }}"
+  name: tenant-limits-{{ tenant.namespace }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ingresses"]
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates", "certificaterequests"]
+      - apiGroups: ["acme.cert-manager.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["orders", "challenges"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  variables:
+    - name: unchanged
+      expression: "request.operation == 'UPDATE' && has(oldObject.spec) && object.spec == oldObject.spec"
+    - name: hosts
+      expression: '{{ tenant.hosts | default([]) | to_json }}'
+    # the service account of the cert-manager release of platform/releases.yml
+    - name: certManager
+      expression: "request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager'"
+  validations:
+    - expression: >-
+        object.kind != 'Ingress' || variables.unchanged || (
+        !has(object.spec.defaultBackend)
+        && (!has(object.spec.rules) || object.spec.rules.all(r, has(r.host) && r.host in variables.hosts))
+        && (!has(object.spec.tls) || object.spec.tls.all(t, !has(t.hosts) || t.hosts.all(h, h in variables.hosts))))
+      message: >-
+        an Ingress of this namespace may only name the hosts listed for it in platform/tenants.yml
+        of the infra repository: every rule needs one of them as host, and no default backend
+    # Cilium's own annotations can give an Ingress a listener or a service of its own on the
+    # nodes. Annotations are not part of the spec, so this is checked on every update too.
+    - expression: >-
+        object.kind != 'Ingress' || !has(object.metadata.annotations)
+        || object.metadata.annotations.all(k, k == 'ingress.cilium.io/force-https'
+        || !(k.startsWith('ingress.cilium.io/') || k.startsWith('io.cilium')))
+      message: >-
+        an Ingress of this namespace may carry no annotation of Cilium (ingress.cilium.io/...,
+        io.cilium...) except ingress.cilium.io/force-https
+    - expression: >-
+        object.kind != 'Certificate' || variables.unchanged || (
+        (!has(object.spec.dnsNames) || object.spec.dnsNames.all(n, n in variables.hosts))
+        && (!has(object.spec.commonName) || object.spec.commonName in variables.hosts)
+        && (!has(object.spec.ipAddresses) || size(object.spec.ipAddresses) == 0))
+      message: >-
+        a Certificate of this namespace may only name the hosts listed for it in
+        platform/tenants.yml of the infra repository
+    - expression: >-
+        object.kind != 'Service' || variables.unchanged || (
+        (!has(object.spec.type) || object.spec.type == 'ClusterIP')
+        && (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0))
+      message: >-
+        a Service of this namespace must be of type ClusterIP without externalIPs; web traffic
+        comes through an Ingress
+    - expression: >-
+        object.kind in ['Ingress', 'Certificate', 'Service'] || variables.unchanged || variables.certManager
+      message: >-
+        certificate requests, orders and challenges are created by cert-manager only: create a
+        Certificate, or an Ingress with the cert-manager annotation
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-limits-{{ tenant.namespace }}
+spec:
+  policyName: tenant-limits-{{ tenant.namespace }}
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ tenant.namespace }}
 {% endfor %}

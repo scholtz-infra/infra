@@ -29,7 +29,10 @@ namespace granted in `platform/tenants.yml`, or from the private `config` reposi
 
 **This repository is public, the `config` repository is private.** Anything that describes the
 owner's applications (names, hostnames, settings, manifests) belongs in `config`; keep it out of
-this repository, its pull requests, issues and workflow logs. The `config` repository has no
+this repository, its pull requests, issues and workflow logs (the one exception, by the owner's
+decision of 2026-12-20: `platform/tenants.yml` names the namespace, the repository and the
+hostnames of a tenant, and with it the namespace appears in `platform/network.yml` and the
+repository's owner in `github_oidc_allowed_owners`). The `config` repository has no
 workflows: every pipeline is here. A secret belongs in neither repository.
 
 ## Architecture decisions (do not change without asking the owner)
@@ -69,7 +72,9 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   certificates with the Cloudflare DNS-01 challenge (ClusterIssuers `letsencrypt` and
   `letsencrypt-staging`; the default, for zones the Cloudflare token covers) or with the HTTP-01
   challenge (`letsencrypt-http` and `letsencrypt-http-staging`; for any other hostname that
-  already points at the load balancer). A namespace only receives web traffic if it is in `network_web`.
+  already points at the load balancer). A namespace only receives web traffic if it is in `network_web`, and a tenant namespace
+  may only name the hostnames listed for it in `platform/tenants.yml` and only have Services
+  of type ClusterIP (admission policy `tenant-limits-<namespace>`).
 - **Storage**: `longhorn` (default StorageClass, replicated across nodes once there are several)
   and `local-path` (node-local disk, fastest, pod is pinned to its node). The data volumes of
   a server (`/mnt/...`, `docs/storage.md`) have no StorageClass: an application of the `config`

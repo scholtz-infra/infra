@@ -59,5 +59,8 @@ balancer, and the load balancer needs its port 80 service (`docs/setup.md`).
 
 ## Grant an application repository access
 
-Add `{namespace, repository}` to `platform/tenants.yml`, make sure the owner is in
-`github_oidc_allowed_owners`, run `platform`. Details in `docs/app-deploy.md`.
+Add `{namespace, repository}` to `platform/tenants.yml` (plus `hosts`, the only hostnames its
+Ingresses and certificates may name, and `network_web` in `platform/network.yml`, when it
+serves a website) and run `platform`. When the owner of the repository is not yet in
+`github_oidc_allowed_owners`, add it and run `site` instead: only `site` writes that list to
+the API servers. Details in `docs/app-deploy.md`.
