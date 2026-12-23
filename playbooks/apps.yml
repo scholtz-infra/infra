@@ -94,7 +94,7 @@
           - item.name is match('^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$')
           - item.namespace in (apps_namespaces | map(attribute='name') | list)
           - item.repo is string
-          - item.repo is match('^https://[^ ]+$')
+          - item.repo is match('^(https|oci)://[^ ]+$')
           - item.chart is string
           - item.chart is match('^[a-z0-9][-a-z0-9]*$')
           - item.version is string
@@ -103,7 +103,7 @@
           - item.values_files | default([]) | reject('match', '^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$') | list | length == 0
         fail_msg: >-
           helm.yml: every release needs `name`, a `namespace` that is listed in namespaces.yml,
-          `repo` (https), `chart` and a quoted `version`; `values_urls` are https addresses and
+          `repo` (https or oci), `chart` and a quoted `version`; `values_urls` are https addresses and
           `values_files` are paths inside the configuration repository.
         quiet: true
       loop: "{{ apps_helm_releases }}"
@@ -424,6 +424,7 @@
 
     # Values: first the addresses, then the files of the configuration repository, so a file
     # overrides what an address sets. No --wait: an application may take hours to become ready.
+    # A chart in an OCI registry has no index: helm takes its full address and refuses --repo.
     - name: Install or upgrade the Helm releases
       vars:
         apps_helm_values: >-
@@ -432,8 +433,10 @@
                 | map('regex_replace', '^', '/etc/kubernetes/apps/_helm/' ~ item.name ~ '/') | list) }}
       ansible.builtin.command:
         argv: >-
-          {{ ['/usr/local/bin/helm', 'upgrade', '--install', item.name, item.chart,
-              '--repo', item.repo, '--version', item.version, '--namespace', item.namespace]
+          {{ ['/usr/local/bin/helm', 'upgrade', '--install', item.name]
+             + ([(item.repo | regex_replace('/+$', '')) ~ '/' ~ item.chart]
+                if item.repo is match('^oci://') else [item.chart, '--repo', item.repo])
+             + ['--version', item.version, '--namespace', item.namespace]
              + (apps_helm_values | map('regex_replace', '^', '--values=') | list) }}
       loop: "{{ apps_helm_releases }}"
       loop_control:

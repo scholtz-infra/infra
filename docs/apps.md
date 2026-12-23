@@ -107,6 +107,9 @@ releases:
         mode: "0750"            # default 0750
 ```
 
+- **`repo`** is the address of a chart repository (`https://`), or, for a chart in an OCI
+  registry, the address without the chart's name: `repo: oci://ghcr.io/example/charts` with
+  `chart: my-node`. The registry must allow anonymous downloads.
 - **Values** are applied in this order: the addresses, then the files, so a file overrides an
   address. Use an address when another repository owns the settings of the deployment, a file
   for anything that must stay private. An address is fetched when the playbook runs: what is
