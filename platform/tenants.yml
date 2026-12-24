@@ -16,7 +16,8 @@ tenants:
     hosts:
       - aramid-bridge-stage.k8s.biatec.io
       - aramid-explorer-stage.k8s.biatec.io
-  # Biatec Feature: stage follows main, production has a workflow of its own.
+  # Biatec Feature: main goes to stage, a workflow started by hand to production. That is decided
+  # in the repository: here, every workflow of it may change both namespaces.
   - namespace: biatec-feature-staging
     repository: scholtz/biatec-feature
     hosts:
