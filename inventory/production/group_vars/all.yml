@@ -96,6 +96,7 @@ github_oidc_audience: "k8s-{{ cluster_name }}"
 github_oidc_allowed_owners:
   - scholtz-infra
   - AramidFinance
+  - scholtz
 
 # The node kubectl/helm commands are executed on (playbooks use the same default for their
 # `hosts:`). To use another node, pass it as extra var: -e kubectl_host=nodeX.
