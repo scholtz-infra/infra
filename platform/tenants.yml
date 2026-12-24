@@ -16,6 +16,16 @@ tenants:
     hosts:
       - aramid-bridge-stage.k8s.biatec.io
       - aramid-explorer-stage.k8s.biatec.io
+  # Biatec Feature: main goes to stage, a workflow started by hand to production. That is decided
+  # in the repository: here, every workflow of it may change both namespaces.
+  - namespace: biatec-feature-staging
+    repository: scholtz/biatec-feature
+    hosts:
+      - feature-stage.biatec.io
+  - namespace: biatec-feature-website
+    repository: scholtz/biatec-feature
+    hosts:
+      - feature.biatec.io
 # - namespace: my-app
 #   repository: scholtz-infra/my-app
 #   hosts: [my-app.example.com]

@@ -36,4 +36,6 @@ network_web:
   - vault # Vault web UI and API, docs/vault.md
   - elastic # Kibana, docs/logging.md
   - aramid-web # tenant, platform/tenants.yml
+  - biatec-feature-staging # tenant, platform/tenants.yml
+  - biatec-feature-website # tenant, platform/tenants.yml
 # - my-app
