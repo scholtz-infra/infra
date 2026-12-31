@@ -102,15 +102,17 @@
       vars:
         tenant_others: "{{ tenants | rejectattr('repository', 'equalto', item.repository) | list }}"
         tenant_foreign_hosts: >-
-          {{ [kube_api_external_fqdn, dashboard_fqdn, grafana_fqdn, vault_fqdn, kibana_fqdn]
+          {{ [dashboard_fqdn, grafana_fqdn, vault_fqdn, kibana_fqdn]
              + (tenant_others | map(attribute='hosts', default=[]) | flatten)
              + (tenant_others | map(attribute='domains', default=[]) | flatten) }}
-        # A foreign name at or below the domain. The other direction, a domain below a foreign
-        # domain, is found when the loop reaches the other tenant.
+        # A foreign name at, below or above the domain. Below the name of the API server is
+        # allowed: it is also the parent of the names given to applications.
         tenant_domain_conflicts: >-
           {%- set found = [] -%}
           {%- for domain in item.domains | default([]) -%}
-          {%- for name in tenant_foreign_hosts if name == domain or name.endswith('.' ~ domain) -%}
+          {%- for name in tenant_foreign_hosts + [kube_api_external_fqdn]
+              if name == domain or name.endswith('.' ~ domain)
+              or (name != kube_api_external_fqdn and domain.endswith('.' ~ name)) -%}
           {%- set _ = found.append(name) -%}
           {%- endfor -%}
           {%- endfor -%}

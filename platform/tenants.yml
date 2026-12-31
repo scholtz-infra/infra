@@ -20,7 +20,9 @@ tenants:
       - aramid-explorer-stage.k8s.biatec.io
   # Biatec Feature: main goes to stage, a workflow started by hand to production. That is decided
   # in the repository: here, every workflow of it may change both namespaces. The hostnames below
-  # feature.biatec.io are the repository's own business (owner's decision of 2026-12-31).
+  # feature.biatec.io are the repository's own business (owner's decision of 2026-12-31). Nothing
+  # here keeps stage from using a hostname of production: scripts/deploy.sh of the repository
+  # refuses a hostname that another namespace serves.
   - namespace: biatec-feature-staging
     repository: scholtz/biatec-feature
     hosts:
