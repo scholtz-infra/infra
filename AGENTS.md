@@ -73,7 +73,8 @@ workflows: every pipeline is here. A secret belongs in neither repository.
   `letsencrypt-staging`; the default, for zones the Cloudflare token covers) or with the HTTP-01
   challenge (`letsencrypt-http` and `letsencrypt-http-staging`; for any other hostname that
   already points at the load balancer). A namespace only receives web traffic if it is in `network_web`, and a tenant namespace
-  may only name the hostnames listed for it in `platform/tenants.yml` and only have Services
+  may only name the hostnames listed for it in `platform/tenants.yml` (`hosts`, or everything at
+  and below its `domains`) and only have Services
   of type ClusterIP (admission policy `tenant-limits-<namespace>`).
 - **Storage**: `longhorn` (default StorageClass, replicated across nodes once there are several)
   and `local-path` (node-local disk, fastest, pod is pinned to its node). The data volumes of

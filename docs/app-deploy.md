@@ -13,7 +13,11 @@ tenants:
   - namespace: my-app
     repository: scholtz-infra/my-app
     hosts: [my-app.example.com]   # only for a website, see "Exposing a website"
+    domains: [my-app.example.com] # instead of or besides hosts: this name and all names below it
 ```
+
+With `domains` the repository adds and changes hostnames by itself: a new name below the domain
+needs no change here, only a DNS record (a wildcard record `*.my-app.example.com` covers them all).
 
 The owner of the repository (here `scholtz-infra`) must be listed in
 `github_oidc_allowed_owners`. A new owner there needs a `site` run instead: the API servers
@@ -25,10 +29,11 @@ to the repository is an admin of the namespace. Protection rules of a GitHub env
 of `main` do not limit it.
 
 Inside the namespace an admission policy (`tenant-limits-<namespace>`) keeps what would reach
-beyond it: an Ingress or Certificate may only name the `hosts` of the entry, an Ingress may
+beyond it: an Ingress or Certificate may only name the `hosts` of the entry and names at or below
+its `domains`, an Ingress may
 carry no annotation of Cilium (`ingress.cilium.io/...`, `io.cilium...`) except
 `ingress.cilium.io/force-https`, and a Service must
-be of type ClusterIP without `externalIPs`. Narrowing `hosts` does not touch objects that
+be of type ClusterIP without `externalIPs`. Narrowing `hosts` or `domains` does not touch objects that
 exist (they can still be labelled and deleted, but their spec can no longer be changed): delete the Ingress and the Certificate of a removed host. Removing an entry from
 `platform/tenants.yml` takes no access away either: the RoleBinding `github-deploy`, the
 namespace and the policy stay until they are deleted, which is agreed with the owner.
@@ -128,7 +133,7 @@ echo "::add-mask::${server##*:}"
 ## Exposing a website (Ingress and certificate)
 
 Ask for your namespace to be added to `network_web` in `platform/network.yml` of the infra
-repository and for the hostname to be added to `hosts` of your entry in `platform/tenants.yml`
+repository and for the hostname to be added to `hosts` (or its domain to `domains`) of your entry in `platform/tenants.yml`
 (an Ingress or Certificate that names any other host is refused, as is an Ingress rule without
 a host or with a default backend), point the hostname at the load balancer in Cloudflare (`A 167.235.110.199`,
 `AAAA 2a01:4f8:1c1f:690b::1`), then add an Ingress. Only HTTPS on port 443 is served; port 80

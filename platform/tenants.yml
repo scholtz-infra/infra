@@ -3,8 +3,10 @@
 # Tenant namespaces are isolated from all other namespaces (platform/network.yml) and enforce the
 # "baseline" pod security standard.
 # `hosts` are the only hostnames an Ingress or a certificate of the namespace may name (enforced by
-# an admission policy, which also keeps its Services to type ClusterIP); without the key the
-# namespace can serve no website.
+# an admission policy, which also keeps its Services to type ClusterIP). `domains` allows every name
+# at and below a domain, so that the repository can add hostnames without a change here; it must
+# not contain a hostname of the platform, of another repository or of the `config` repository (the
+# last one is not checked). Without either key the namespace can serve no website.
 # Removing an entry removes nothing from the cluster: delete the RoleBinding `github-deploy` of
 # the namespace (or the namespace) and the policy `tenant-limits-<namespace>` as agreed with the owner.
 # The repository owner must also be listed in github_oidc_allowed_owners (inventory group_vars);
@@ -17,14 +19,17 @@ tenants:
       - aramid-bridge-stage.k8s.biatec.io
       - aramid-explorer-stage.k8s.biatec.io
   # Biatec Feature: main goes to stage, a workflow started by hand to production. That is decided
-  # in the repository: here, every workflow of it may change both namespaces.
+  # in the repository: here, every workflow of it may change both namespaces. The hostnames below
+  # feature.biatec.io are the repository's own business (owner's decision of 2026-12-31).
   - namespace: biatec-feature-staging
     repository: scholtz/biatec-feature
     hosts:
       - feature-stage.biatec.io
+    domains:
+      - feature.biatec.io
   - namespace: biatec-feature-website
     repository: scholtz/biatec-feature
-    hosts:
+    domains:
       - feature.biatec.io
 # - namespace: my-app
 #   repository: scholtz-infra/my-app
