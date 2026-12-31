@@ -79,7 +79,8 @@ of a namespace or of a release in `helm.yml`; after it, it installs or upgrades 
 of `helm.yml` ([Helm releases](#helm-releases)).
 
 Namespaces that belong to the platform or to a tenant repository (`platform/tenants.yml`) are
-rejected.
+rejected. Never give an application a hostname at or below one of the `domains` listed there: that
+repository can serve the same name, and nothing checks it.
 
 To let an application reach a platform service (for example a shared Redis), add the pair to
 `network_allow` in `platform/network.yml` of this repository, as for any other namespace.

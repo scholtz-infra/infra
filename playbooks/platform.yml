@@ -81,6 +81,46 @@
           tenants | map(attribute='hosts', default=[]) | flatten | select('equalto', host) | list | length > 1
           %}{{ host }} ({{ tenant.namespace }}) {% endif %}{% endfor %}{% endfor %}
 
+    # A domain hands over every name at and below it: never one of the platform, never one that
+    # contains or is inside a name of another repository. At least three labels keep out names such
+    # as example.com (not example.co.uk). Namespaces of one repository may share a domain.
+    - name: Validate tenant domains
+      ansible.builtin.assert:
+        that:
+          - item.domains | default([]) is sequence
+          - item.domains | default([]) is not string
+          - >-
+            item.domains | default([])
+            | select('match', '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.){2,}[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
+            | list == item.domains | default([])
+          - item.domains | default([]) | unique | length == item.domains | default([]) | length
+          - tenant_domain_conflicts | length == 0
+        fail_msg: >-
+          platform/tenants.yml: `domains` of {{ item.namespace }} must be a list of lowercase domains
+          with at least three labels, each once, and must not overlap with a hostname of the platform
+          or of another repository {{ tenant_domain_conflicts }}
+      vars:
+        tenant_others: "{{ tenants | rejectattr('repository', 'equalto', item.repository) | list }}"
+        tenant_foreign_hosts: >-
+          {{ [dashboard_fqdn, grafana_fqdn, vault_fqdn, kibana_fqdn]
+             + (tenant_others | map(attribute='hosts', default=[]) | flatten)
+             + (tenant_others | map(attribute='domains', default=[]) | flatten) }}
+        # A foreign name at, below or above the domain. Below the name of the API server is
+        # allowed: it is also the parent of the names given to applications.
+        tenant_domain_conflicts: >-
+          {%- set found = [] -%}
+          {%- for domain in item.domains | default([]) -%}
+          {%- for name in tenant_foreign_hosts + [kube_api_external_fqdn]
+              if name == domain or name.endswith('.' ~ domain)
+              or (name != kube_api_external_fqdn and domain.endswith('.' ~ name)) -%}
+          {%- set _ = found.append(name) -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ found }}
+      loop: "{{ tenants }}"
+      loop_control:
+        label: "{{ item.namespace }}"
+
     - name: Check the installed Helm version
       ansible.builtin.command: /usr/local/bin/helm version --short
       register: platform_helm_installed

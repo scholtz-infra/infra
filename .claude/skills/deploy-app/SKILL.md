@@ -23,7 +23,8 @@ pull requests and issues.
    command line; pipe files into `gh secret set VAULT_IMPORT` and delete the file and the
    repository secret afterwards.
 4. Ingress: `ingressClassName: cilium`, annotation `cert-manager.io/cluster-issuer: letsencrypt`
-   (or `letsencrypt-http`, see the issuer table in `docs/app-deploy.md`), always a `tls` section. The hostname must point at the load balancer (the owner does that in Cloudflare)
+   (or `letsencrypt-http`, see the issuer table in `docs/app-deploy.md`), always a `tls` section. The hostname must point at the load balancer (the owner does that in Cloudflare),
+   must not be at or below a tenant's `domains` in `platform/tenants.yml`,
    and its zone must be covered by the Cloudflare token.
 5. Commit and push `~/config` (it has no pull-request rule and no workflows), run `apps`
    (`run-workflow`), then verify.
