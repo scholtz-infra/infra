@@ -82,8 +82,8 @@
           %}{{ host }} ({{ tenant.namespace }}) {% endif %}{% endfor %}{% endfor %}
 
     # A domain hands over every name at and below it: never one of the platform, never one that
-    # contains or is inside a name of another repository, and never a whole registered domain
-    # (at least three labels). Namespaces of one repository may share a domain.
+    # contains or is inside a name of another repository. At least three labels keep out names such
+    # as example.com (not example.co.uk). Namespaces of one repository may share a domain.
     - name: Validate tenant domains
       ansible.builtin.assert:
         that:
