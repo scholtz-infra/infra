@@ -41,6 +41,11 @@ vault_fqdn: vault.k8s.biatec.io
 kibana_fqdn: kibana.k8s.biatec.io
 
 pod_cidr: 10.244.0.0/16
+# Most pods one server may run (Kubernetes' own default is 110). Every server has 254 pod
+# addresses (clusterPoolIPv4MaskSize in platform/values/cilium.yaml); the rest stays free for
+# pods that are being replaced. Raising it is harmless; lowering it below the number of pods
+# on a server makes kubelet reject pods when it restarts. Applied by `site`.
+kubelet_max_pods: 200
 service_cidr: 10.96.0.0/12
 
 # All traffic from the internet except SSH enters through a Hetzner Cloud Load Balancer (managed
