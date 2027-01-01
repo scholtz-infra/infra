@@ -135,3 +135,66 @@
       retries: 30
       delay: 10
       until: kubernetes_upload_config.rc == 0
+
+# New nodes get the limit when they join, and "kubeadm upgrade" rewrites the kubelet
+# configuration of a node: both take it from the ConfigMap kubelet-config.
+- name: Store the pod limit in the cluster
+  when:
+    - k8s_joined
+    - inventory_hostname in groups['control_plane']
+  block:
+    - name: Read the kubelet configuration stored in the cluster
+      ansible.builtin.command: >-
+        kubectl -n kube-system get configmap kubelet-config -o jsonpath={.data.kubelet}
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: kubernetes_kubelet_stored
+      changed_when: false
+      check_mode: false
+      retries: 10
+      delay: 6
+      until: kubernetes_kubelet_stored.rc == 0
+
+    - name: Store the kubelet configuration in the cluster
+      ansible.builtin.command: >-
+        kubeadm init phase upload-config kubelet --config /etc/kubernetes/kubeadm-config.yaml
+      when: "'maxPods: ' ~ kubelet_max_pods not in kubernetes_kubelet_stored.stdout_lines"
+      changed_when: true
+
+# Restarting kubelet does not touch running pods.
+- name: Set the pod limit of this node
+  when: k8s_joined
+  block:
+    - name: Write the pod limit to the kubelet configuration
+      ansible.builtin.lineinfile:
+        path: /var/lib/kubelet/config.yaml
+        regexp: '^maxPods:'
+        line: "maxPods: {{ kubelet_max_pods }}"
+
+    - name: Read the pod limit in effect
+      ansible.builtin.command: >-
+        kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node {{ inventory_hostname }}
+        -o jsonpath={.status.capacity.pods}
+      register: kubernetes_pod_limit
+      changed_when: false
+      check_mode: false
+      retries: 10
+      delay: 6
+      until: kubernetes_pod_limit.rc == 0
+
+    - name: Restart kubelet
+      ansible.builtin.systemd_service:
+        name: kubelet
+        state: restarted
+      when: kubernetes_pod_limit.stdout != kubelet_max_pods | string
+
+    - name: Wait until the pod limit is in effect
+      ansible.builtin.command: >-
+        kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node {{ inventory_hostname }}
+        -o jsonpath={.status.capacity.pods}
+      register: kubernetes_pod_limit_new
+      changed_when: false
+      retries: 30
+      delay: 5
+      when: not ansible_check_mode
+      until: kubernetes_pod_limit_new.stdout == kubelet_max_pods | string
